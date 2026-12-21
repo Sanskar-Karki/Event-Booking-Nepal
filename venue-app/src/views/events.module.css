@@ -1,0 +1,20 @@
+/* Filters on one line from 900px, stacked above that */
+.bar { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; justify-content: space-between; }
+@media (min-width: 900px) {
+  .bar { flex-direction: row; align-items: center; }
+}
+
+/* one event: two columns from 1200px */
+.layout { display: grid; gap: 16px; align-items: start; }
+@media (min-width: 1200px) {
+  .layout { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
+}
+/* the outlined button that holds only the three dots */
+.square:global(.btn) { padding-inline: 10px; }
+.figures { margin-bottom: 14px; }
+.note { margin-top: 14px; }
+.body { padding: 0 16px 10px; }
+.rule { border-top: 1px solid var(--hair); margin-block: 4px; }
+.notes { padding-top: 6px; white-space: pre-wrap; }
+.history { padding: 0 16px 14px; }
+.reversed { text-decoration: line-through; }

@@ -1,0 +1,25 @@
+/* Charts: earned in the accent, spent in grey; gridlines and labels in the chrome greys */
+.chart { position: relative; touch-action: pan-y; }
+.bars { position: relative; }
+.svg { display: block; }
+
+.grid { stroke: var(--line); }
+.axis { fill: var(--text-3); }
+.axisOn { fill: var(--text); }
+.cross { stroke: var(--line-2); }
+
+.area { fill: var(--earned); }
+.line { fill: none; stroke: var(--earned); }
+.point { fill: var(--earned); stroke: var(--surface); }
+.earned { fill: var(--earned); }
+.spent { fill: var(--spent); }
+
+.legend { font-size: 12px; }
+.swatch { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
+.key { width: 10px; height: 2px; flex-shrink: 0; }
+
+.tip {
+  position: absolute; top: 0; left: 0; z-index: 2; width: 152px; padding: 7px 10px; pointer-events: none;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); font-size: 12px;
+}
+.tipHead { margin-bottom: 2px; }

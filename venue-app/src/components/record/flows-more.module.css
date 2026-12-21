@@ -1,0 +1,15 @@
+/* Event, supplier, account and opening-balance forms */
+.hall { flex: 1.4; min-width: 0; }
+.amounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.sum { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
+.line { padding-block: 2px; }
+
+/* what kind of account: one column on a phone, two from 600px */
+.kinds { display: grid; gap: 6px; }
+@media (min-width: 600px) { .kinds { grid-template-columns: 1fr 1fr; } }
+.kind { display: flex; flex-direction: column; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); text-align: left; transition: border-color 120ms var(--ease); }
+.kind[aria-checked="true"] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+.kindHint { font-size: 12px; color: var(--text-2); }
+
+.code { width: 110px; }
+.openAmount { width: 170px; }

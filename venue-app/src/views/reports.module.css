@@ -1,0 +1,65 @@
+/* Reports: statement style. Hairlines, quiet heads, tabular figures. */
+
+/* the list of reports */
+.index { max-width: 760px; }
+.index > :first-child { border-top: 0; }
+.index > a { padding-block: 11px; }
+
+/* the frame around each report */
+button.print { padding-inline: 10px; }
+.asOf { width: 252px; }
+.account { width: 230px; }
+.fade { transition: opacity 150ms; }
+.dimmed { opacity: 0.55; }
+.w860 { max-width: 860px; }
+.w620 { max-width: 620px; }
+.scroll { overflow-x: auto; }
+.name:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-2); }
+
+/* statement tables: tighter rows than the lists */
+table.t td { padding-block: 6px; }
+table.t tbody tr.row:hover { background: var(--hover); }
+table.t tr.group td { padding: 14px 16px 4px; border: 0; font-weight: 500; }
+table.t td.indent { padding-left: 28px; }
+table.t tr:global(.is-total) td { padding-block: 8px; }
+table.t tr.shade td { background: var(--subtle); }
+table.t tr.net td { padding-block: 10px; }
+table.t td.big { font-size: 15px; }
+table.tb th, table.tb td { padding-inline: 10px; }
+@media (min-width: 600px) {
+  table.tb th, table.tb td { padding-inline: 16px; }
+}
+
+/* balance sheet */
+.sheet { display: grid; gap: 16px; align-items: start; }
+@media (min-width: 900px) { .sheet { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.full { grid-column: 1 / -1; }
+.sideTitle { padding: 12px 16px 0; }
+.sideBody { padding: 0 16px 8px; }
+.grp { padding-top: 10px; }
+.grpHead { padding-bottom: 2px; }
+.sub { padding-left: 12px; }
+.sum { padding: 9px 16px; border-top: 1px solid var(--line); }
+.sumLast { background: var(--subtle); }
+
+/* cash flow */
+.end { padding: 10px 16px; }
+.close { border-top: 1px solid var(--line); background: var(--subtle); }
+.part { padding: 8px 16px; border-top: 1px solid var(--hair); }
+
+/* how long money has been waiting */
+.buckets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 16px; }
+.track { height: 5px; margin-bottom: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+.track > span { display: block; height: 100%; background: var(--text-2); }
+.bucket { display: flex; justify-content: space-between; }
+@media (min-width: 600px) {
+  .buckets { grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr)); gap: 16px; }
+  .bucket { flex-direction: column; }
+}
+
+/* VAT */
+.vatFoot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.vatNote { flex: 1; min-width: 220px; }
+
+/* one account */
+.what { max-width: 420px; }

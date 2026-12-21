@@ -1,0 +1,60 @@
+/* The record forms. Fields sit in one column; a date and its partner share a row from 600px. */
+.pair { display: flex; flex-direction: column; gap: 12px; }
+@media (min-width: 600px) {
+  .pair { flex-direction: row; }
+  .pair > .date { flex: 1.25; }
+  .pair > .rest { flex: 1; }
+}
+
+/* a quiet frame around a group: one bill line, one journal line, a switch, a summary */
+.box { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; }
+.tight { padding: 8px; }
+.roomy { padding: 12px; }
+
+/* lines under a switch start where the switch's words start: 34px track + 10px gap */
+.indent { padding-left: 44px; }
+.up { margin-top: -8px; }
+
+/* ---------- supplier bill ---------- */
+.line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.span { grid-column: 1 / -1; }
+.mid { align-self: center; }
+.lineAmount { width: 150px; flex-shrink: 0; }
+.add { align-self: flex-start; margin-top: 6px; }
+.total { color: var(--text); font-weight: 500; }
+
+/* ---------- pay a supplier ---------- */
+.bills { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.bill {
+  display: flex; align-items: center; gap: 4px; width: 100%; padding: 6px 12px 6px 4px;
+  border: 0; background: transparent; color: inherit; text-align: left;
+  transition: background-color 120ms var(--ease);
+}
+.bill + .bill { border-top: 1px solid var(--hair); }
+.bill:hover { background: var(--hover); }
+.bill:focus-visible { outline-offset: -2px; border-radius: 0; }
+.check { width: 16px; height: 16px; margin: 7px; flex-shrink: 0; pointer-events: none; }
+
+/* ---------- move money ---------- */
+.swap { margin-block: -8px; }
+.swap > button { border: 1px solid var(--line); }
+
+/* ---------- count cash ---------- */
+.toggle { border: 0; background: none; padding: 0; color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; }
+.toggle:hover { color: var(--text); }
+.notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.cashNote {
+  display: flex; align-items: center; border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden;
+  background: var(--surface); transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+.cashNote:hover { border-color: var(--text-3); }
+.cashNote:focus-within { border-color: var(--accent-deep); box-shadow: 0 0 0 3px var(--accent-soft); }
+.noteLabel { width: 64px; flex-shrink: 0; padding-right: 6px; }
+.noteInput { width: 100%; min-width: 0; height: 38px; border: 0; outline: 0; background: transparent; font-size: 15px; }
+.noteInput:focus-visible { outline: 0; }
+.noteInput::placeholder { color: var(--text-4); }
+@media (max-width: 899px) { .noteInput { height: 42px; } }
+
+/* the "you counted / the books say" and tax summaries */
+.sumRow { display: flex; justify-content: space-between; gap: 16px; padding-block: 2px; font-size: 14px; }
+.sumTotal { font-weight: 500; padding-top: 6px; margin-top: 4px; border-top: 1px solid var(--hair); }

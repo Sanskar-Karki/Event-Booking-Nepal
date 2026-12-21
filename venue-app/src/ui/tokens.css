@@ -1,0 +1,114 @@
+/*
+ * Sewa design tokens for the venue app. Same palette as the public site (Landing Page/app/globals.css),
+ * copied rather than imported so the two apps can change on their own.
+ *
+ * Rules on top of the palette:
+ * - The chrome is grey. The gold accent is for the main action and for highlights, not decoration.
+ * - Red only means money that is late. Green means money received or a check that passed.
+ * - "Waiting" is a hollow ring, never a gold dot, so it cannot be mistaken for the accent.
+ * Every colour in the app comes from here. Components never write a hex value.
+ */
+:root {
+  color-scheme: light;
+  --bg: #F8F7F4;              /* page */
+  --surface: #FFFFFF;         /* cards, panels, dialogs, inputs */
+  --side: #F3F2EE;            /* sidebar */
+  --subtle: #F3F2EE;          /* quiet fills inside cards: table heads, previews */
+  --hover: rgba(57, 62, 70, 0.05);
+  --selected: rgba(57, 62, 70, 0.08);
+  --fill: #EEEEEE;            /* chips, tags, empty bars */
+
+  --text: #393E46;
+  --text-2: #5C626B;
+  --text-3: #767B83;
+  --text-4: #9A9EA4;          /* zero amounts, disabled */
+  --line: rgba(57, 62, 70, 0.12);
+  --line-2: rgba(57, 62, 70, 0.2);
+  --hair: rgba(57, 62, 70, 0.07); /* row separators */
+
+  --accent: #FFD369;
+  --accent-hover: #FFCB4A;
+  --accent-deep: #F2B630;
+  --accent-ink: #8A6200;      /* accent used as text */
+  --accent-soft: rgba(255, 211, 105, 0.22);
+  --on-accent: #393E46;
+
+  --pos: #15803D;
+  --pos-soft: rgba(21, 128, 61, 0.08);
+  --neg: #DC2626;
+  --neg-soft: rgba(220, 38, 38, 0.07);
+  --neg-line: rgba(220, 38, 38, 0.3);
+  --info: #393E46;
+
+  /* charts: money earned / money spent */
+  --earned: #F2B630;
+  --spent: #8A9099;
+
+  --ink-strong: #222831;      /* toasts, the calendar's chosen day */
+  --on-ink: #F8F7F4;
+  --on-ink-2: #B4B8BE;
+  --toast-ok: #86EFAC;        /* ticks and warnings on the dark toast */
+  --toast-bad: #FCA5A5;
+  --on-neg: #FFFFFF;
+  --knob: #FFFFFF;            /* the round part of a switch */
+
+  --shadow-sm: 0 1px 2px rgba(57, 62, 70, 0.06);
+  --shadow: 0 1px 2px rgba(57, 62, 70, 0.06), 0 12px 32px rgba(57, 62, 70, 0.12);
+  --shadow-panel: -16px 0 48px rgba(57, 62, 70, 0.12);
+  --backdrop: rgba(34, 40, 49, 0.32);
+
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --sans: var(--font-sans), var(--font-deva), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: var(--font-mono), ui-monospace, monospace;
+  --side-w: 236px;
+  --phone-bar: 62px;
+}
+
+/* Dark is for the screen only: anything printed always uses the light colours above. */
+@media screen {
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #222831;
+    --surface: #2B313A;
+    --side: #262C35;
+    --subtle: #262C35;
+    --hover: rgba(238, 238, 238, 0.05);
+    --selected: rgba(238, 238, 238, 0.09);
+    --fill: #393E46;
+
+    --text: #EEEEEE;
+    --text-2: #B4B8BE;
+    --text-3: #8E939A;
+    --text-4: #6C727B;
+    --line: rgba(238, 238, 238, 0.1);
+    --line-2: rgba(238, 238, 238, 0.18);
+    --hair: rgba(238, 238, 238, 0.06);
+
+    --accent-ink: #FFD369;
+    --accent-soft: rgba(255, 211, 105, 0.14);
+
+    --pos: #4CC38A;
+    --pos-soft: rgba(76, 195, 138, 0.1);
+    --neg: #E5484D;
+    --neg-soft: rgba(229, 72, 77, 0.1);
+    --neg-line: rgba(229, 72, 77, 0.35);
+    --info: #EEEEEE;
+
+    --earned: #FFD369;
+    --spent: #6C727B;
+
+    --ink-strong: #EEEEEE;
+    --on-ink: #222831;
+    --on-ink-2: #5C626B;
+    --toast-ok: #15803D;
+    --toast-bad: #DC2626;
+
+    --shadow-sm: 0 1px 0 rgba(238, 238, 238, 0.03) inset;
+    --shadow: 0 1px 0 rgba(238, 238, 238, 0.04) inset, 0 24px 48px rgba(0, 0, 0, 0.35);
+    --shadow-panel: -16px 0 48px rgba(0, 0, 0, 0.35);
+    --backdrop: rgba(0, 0, 0, 0.5);
+  }
+}

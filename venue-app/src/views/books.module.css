@@ -1,0 +1,43 @@
+/* ---------- close month ---------- */
+/* the list of months, and the chosen month first on narrower screens */
+.months { display: grid; gap: 16px; align-items: start; }
+.list { order: 2; }
+.panel { order: 1; }
+@media (min-width: 1200px) {
+  .months { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+  .list { order: 1; }
+  .panel { order: 2; }
+}
+.list > :first-child { border-top: 0; }
+.chosen:global(.list-row), .chosen:global(.list-row):hover { background: var(--selected); }
+.state { width: 86px; }
+
+.sums { display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 0 16px 12px; font-size: 14px; color: var(--text-2); }
+/* the amounts read in ink, zero included */
+.ink:global(.num) { color: var(--text); }
+
+/* a tick or a warning before each check */
+.mark { display: grid; place-items: center; flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--fill); }
+.ok { background: var(--pos-soft); color: var(--pos); }
+.wait { color: var(--accent-ink); }
+.bad { color: var(--neg); }
+
+.foot { padding: 14px 16px; border-top: 1px solid var(--hair); }
+.error { margin-bottom: 10px; }
+.history { padding: 12px 16px; border-top: 1px solid var(--hair); }
+
+/* ---------- accounts ---------- */
+/* filters on one line from 900px, stacked above that */
+.bar { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; justify-content: space-between; }
+@media (min-width: 900px) {
+  .bar { flex-direction: row; align-items: center; }
+}
+.account { max-width: 440px; }
+/* the edit pencil stays quiet until pointed at */
+.quiet:global(.icon-btn) { color: var(--text-4); }
+.quiet:global(.icon-btn):hover:not(:disabled) { color: var(--text); }
+
+/* ---------- activity ---------- */
+.feed > :first-child > :first-child { border-top: 0; }
+.day { padding: 6px 16px; font-size: 12px; font-weight: 500; color: var(--text-2); background: var(--subtle); border-top: 1px solid var(--hair); }
+.summary { color: var(--text-2); font-weight: 400; }

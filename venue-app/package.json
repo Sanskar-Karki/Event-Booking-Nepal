@@ -1,0 +1,45 @@
+{
+  "name": "mandap-accounting",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "tsx scripts/setup.ts",
+    "venue": "tsx scripts/venue.ts",
+    "db": "tsx scripts/db.ts",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:seed": "tsx scripts/seed.ts",
+    "db:reset": "tsx scripts/setup.ts --reset",
+    "dev": "tsx scripts/run.ts dev",
+    "build": "next build",
+    "start": "tsx scripts/run.ts start",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.0.0",
+    "lucide-react": "^1.48.0",
+    "nepali-date-converter": "^3.4.0",
+    "next": "16.5.1",
+    "pg": "^8.23.1",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.0.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "embedded-postgres": "18.7.0-beta.19",
+    "esbuild": "^0.28.2",
+    "eslint": "^9",
+    "eslint-config-next": "16.5.1",
+    "playwright-core": "^1.50.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5",
+    "vite": "^8.0.0",
+    "vitest": "^5.1.2"
+  }
+}

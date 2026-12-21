@@ -1,0 +1,13 @@
+/* The period picker: arrows either side of the button, and a list of periods below it */
+.picker { margin-left: -8px; }
+@media (min-width: 900px) { .picker { margin-left: 0; } }
+
+.pop { width: 264px; }
+.list { padding: 6px; max-height: 380px; overflow-y: auto; }
+.custom { padding: 12px; }
+.group { margin-top: 6px; padding: 8px 10px 4px; border-top: 1px solid var(--hair); }
+
+.list .item { justify-content: space-between; font-weight: 400; }
+.list .item[aria-current="true"] { background: var(--selected); font-weight: 500; }
+.list .item[aria-current="true"]:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.note { font-size: 12px; font-weight: 400; }

@@ -1,0 +1,47 @@
+.page { max-width: 760px; }
+.stack { gap: 14px; }
+/* two fields side by side from 600px */
+.pair { display: grid; }
+@media (min-width: 600px) {
+  .pair { grid-template-columns: 1fr 1fr; }
+}
+.start { align-self: flex-start; }
+
+/* ---------- tax rates ---------- */
+.rate { width: 52px; }
+/* a form that opens inside a list */
+.inline { padding: 16px; border-top: 1px solid var(--hair); background: var(--subtle); }
+.rateGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (min-width: 600px) {
+  .rateGrid { grid-template-columns: 130px 1fr 110px; }
+}
+
+/* ---------- staff ---------- */
+.person { flex-wrap: wrap; }
+.tools { display: flex; align-items: center; gap: 8px; width: 100%; padding-left: 44px; }
+@media (min-width: 600px) {
+  .person { flex-wrap: nowrap; }
+  .tools { width: auto; padding-left: 0; }
+}
+.role:global(.input) { width: 138px; font-size: 14px; }
+.error { padding: 0 16px 12px; }
+
+/* who can do what, one column per role */
+.scroll { overflow-x: auto; }
+.rights { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rights td, .rights th { padding: 7px 8px; border-top: 1px solid var(--hair); text-align: center; font-weight: 400; }
+.rights th:first-child, .rights td:first-child { text-align: left; padding-left: 16px; min-width: 210px; }
+.rights thead th { color: var(--text-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
+
+/* ---------- connections ---------- */
+.connect { display: flex; flex-direction: column; gap: 12px; }
+@media (min-width: 600px) {
+  .connect { flex-direction: row; align-items: flex-end; }
+}
+.key { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 8px 12px; border-radius: var(--radius); background: var(--fill); font-family: var(--mono); font-size: 13px; }
+
+/* ---------- books check ---------- */
+.lead { padding: 0 16px 12px; }
+.mark { display: grid; place-items: center; flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; }
+.ok { background: var(--pos-soft); color: var(--pos); }
+.bad { background: var(--neg-soft); color: var(--neg); }

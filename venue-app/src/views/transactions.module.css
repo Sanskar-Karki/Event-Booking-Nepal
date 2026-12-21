@@ -1,0 +1,8 @@
+/* Kind tabs above the search box on a phone or tablet, side by side from 900px */
+.bar { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+@media (min-width: 900px) {
+  .bar { flex-direction: row; align-items: center; }
+}
+.what { max-width: 460px; }
+.reversedDot { margin-left: 4px; }
+.reversed { text-decoration: line-through; }

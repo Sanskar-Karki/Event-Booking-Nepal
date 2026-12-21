@@ -1,0 +1,22 @@
+/* Two columns on a wide screen, each as long as it needs to be.
+   Below 1200px both columns dissolve into one list, in the order people use it. */
+.grid { display: flex; flex-direction: column; gap: 16px; }
+.column { display: contents; }
+@media (min-width: 1200px) {
+  .grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); align-items: start; }
+  .column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+}
+.o1 { order: 1; } .o2 { order: 2; } .o3 { order: 3; } .o4 { order: 4; } .o5 { order: 5; } .o6 { order: 6; }
+.dues { display: grid; gap: 16px; }
+
+.money { display: grid; }
+.moneyMain { padding: 16px; }
+.moneyTotal { font-size: 28px; }
+.moneyList { border-top: 1px solid var(--hair); padding-block: 6px; }
+.moneyList > a { border-top: 0; min-height: 40px; padding-block: 6px; }
+@media (min-width: 900px) {
+  .money { grid-template-columns: minmax(0, 1fr) 292px; }
+  .moneyList { border-top: 0; border-left: 1px solid var(--hair); }
+}
+.done { opacity: 0.55; }
+.reversed { text-decoration: line-through; }
