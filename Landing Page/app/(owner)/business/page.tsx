@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { site } from "@/lib/site";
 import { ArrowDown, CalendarDays, FileBarChart, Receipt, Wallet } from "lucide-react";
 import Story, { type Step } from "@/components/owner/Story";
 import ProfitChart from "@/components/owner/ProfitChart";
@@ -160,7 +161,7 @@ export default function BusinessPage() {
             <h2 className="display-sm">Want to try it at your venue?</h2>
             <p className="muted">We’ll set it up with your halls, prices and this month’s bookings</p>
           </div>
-          <a href="mailto:hello@example.com" className="btn btn-primary">Request a demo</a>
+          <a href={`mailto:${site.contactEmail}`} className="btn btn-primary">Request a demo</a>
         </div>
       </section>
     </>
