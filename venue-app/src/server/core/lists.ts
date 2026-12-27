@@ -97,6 +97,30 @@ export async function event(tx: Tx, ctx: Ctx, id: number) {
   };
 }
 
+/**
+ * The Money page: what came in, what is late, what is held, and every event with a balance.
+ * Late means the event has happened and the family still owes. A reversed receipt is never counted.
+ */
+export async function desk(tx: Tx, ctx: Ctx, month: { start_date: string; label: string }) {
+  const today = todayFor(ctx);
+  const t = ctx.tenantId;
+  const got = await tx.one<{ month: number; month_n: number; today: number; today_n: number }>(sql`
+    select coalesce(sum(l.debit), 0)::bigint as month, count(distinct j.id)::int as month_n,
+      coalesce(sum(l.debit) filter (where j.entry_date = ${today}), 0)::bigint as today, (count(distinct j.id) filter (where j.entry_date = ${today}))::int as today_n
+    from journal_entries j join journal_lines l on l.tenant_id = j.tenant_id and l.entry_id = j.id join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id
+    where j.tenant_id = ${t} and j.type = 'collection' and j.entry_date between ${month.start_date} and ${today} and l.debit > 0 and a.profile in ('Cash', 'Bank / Wallet')
+      and not exists (select 1 from journal_entries r where r.tenant_id = j.tenant_id and r.reversal_of = j.id)`);
+  const owed = await tx.many<EventListRow & { due: number }>(sql`
+    select * from (
+      select e.id, e.booking_ref, e.customer_name, e.customer_phone, e.event_type, e.event_date, e.shift, e.hall, e.guests, e.total, e.status, m.advances, m.receivable, b.billed, r.received,
+        (case when e.status = 'completed' then m.receivable else e.total - m.advances end)::bigint as due
+      from events e ${eventMoney} ${eventTotals} where e.tenant_id = ${t} and e.status in ('confirmed', 'completed')) x
+    where x.due > 0 order by x.status = 'completed' desc, x.event_date, x.id`);
+  const held = await tx.one<{ b: number }>(sql`select coalesce(sum(l.credit - l.debit), 0)::bigint as b from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id and a.system_key = 'advances' where l.tenant_id = ${t}`);
+  const late = owed.filter((e) => e.status === "completed");
+  return { month: month.label, received: { total: got.month, n: got.month_n }, takenToday: { total: got.today, n: got.today_n }, late: { total: late.reduce((a, e) => a + e.due, 0), n: late.length }, held: held.b, owed };
+}
+
 // ---------- transactions ----------
 
 export interface EntryListRow {
@@ -159,7 +183,8 @@ export async function entries(tx: Tx, ctx: Ctx, f: EntryFilter) {
 
 export async function entry(tx: Tx, ctx: Ctx, id: number) {
   const e = await tx.maybe<EntryListRow>(sql`
-    select e.*, ev.booking_ref, ev.customer_name, s.name as supplier, o.number as reversal_of_number, r.id as reversed_by, r.number as reversed_by_number, p.label as period, p.status as period_status
+    select e.*, ev.booking_ref, ev.customer_name, s.name as supplier, o.number as reversal_of_number, r.id as reversed_by, r.number as reversed_by_number, p.label as period, p.status as period_status,
+      (select count(*)::int from print_log pl where pl.tenant_id = e.tenant_id and pl.entry_id = e.id) as prints
     from journal_entries e join periods p on p.tenant_id = e.tenant_id and p.id = e.period_id left join events ev on ev.tenant_id = e.tenant_id and ev.id = e.event_id left join suppliers s on s.tenant_id = e.tenant_id and s.id = e.supplier_id
       left join journal_entries o on o.tenant_id = e.tenant_id and o.id = e.reversal_of left join journal_entries r on r.tenant_id = e.tenant_id and r.reversal_of = e.id
     where e.tenant_id = ${ctx.tenantId} and e.id = ${id}`);

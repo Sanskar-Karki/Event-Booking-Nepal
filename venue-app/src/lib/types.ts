@@ -41,7 +41,7 @@ export interface EventDetail {
   activity: { id: number; at: string; user_name: string; action: string; summary: string }[];
 }
 export interface EntryDetail {
-  entry: Entry & { customer_name: string | null; supplier: string | null; period: string; period_status: PeriodStatus };
+  entry: Entry & { customer_name: string | null; supplier: string | null; period: string; period_status: PeriodStatus; bill_book_no: string; prints: number };
   lines: { id: number; debit: number; credit: number; memo: string; bill_id: number | null; bill_no: string | null; account_id: number; code: string; account: string; category: AccountCategory }[];
   files: { id: number; file_name: string; mime: string; size: number; created_by: string; created_at: string }[];
   reversible: boolean;
@@ -78,6 +78,11 @@ export type Ledger = Out<typeof reports.ledger>;
 export type Receivables = Out<typeof reports.receivables>;
 export type Payables = Out<typeof reports.payables>;
 export type Vat = Out<typeof reports.vat>;
+export type Takings = Out<typeof reports.takings>;
+export type EventProfit = Out<typeof reports.eventProfit>;
+export type Desk = Out<typeof lists.desk>;
+export type Journal = Out<typeof reports.journal>;
+export type AccountsOverview = Out<typeof reports.accountsOverview> & { money: MoneyAccount[] };
 export type Health = Out<typeof books.health>;
 export interface Period {
   id: number;

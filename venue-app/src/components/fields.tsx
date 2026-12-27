@@ -400,20 +400,23 @@ export function SupplierPicker({ value, onChange, error, allowNew, dueFirst }: {
   );
 }
 
-export function EventPicker({ value, onChange, error }: { value: EventRow | null; onChange: (e: EventRow | null) => void; error?: string }) {
+/** forCosts: an optional "which event was this bought for", offering coming and just-finished events */
+export function EventPicker({ value, onChange, error, forCosts }: { value: EventRow | null; onChange: (e: EventRow | null) => void; error?: string; forCosts?: boolean }) {
   const id = useId();
   const [q, setQ] = useState(value?.customer_name ?? "");
   const slow = useSlow(q, 180);
   const typed = slow.length > 1 && slow !== value?.customer_name;
   const open = useGet<EventPage>("/events?view=upcoming").data?.rows;
-  const owing = useGet<EventPage>("/events?view=owing").data?.rows;
+  const owing = useGet<EventPage>(forCosts ? null : "/events?view=owing").data?.rows;
+  const finished = useGet<EventPage>(forCosts ? "/events?view=completed" : null).data?.rows;
   const found = useGet<EventPage>(typed ? `/events?q=${encodeURIComponent(slow)}` : null).data?.rows;
   const options = useMemo(() => {
     if (typed) return (found ?? []).filter((e) => e.status !== "cancelled").map((e) => ({ e, g: "Results" }));
+    if (forCosts) return [...(open ?? []).slice(0, 8).map((e) => ({ e, g: "Coming up" })), ...(finished ?? []).slice(0, 8).map((e) => ({ e, g: "Just finished" }))];
     return [...(owing ?? []).map((e) => ({ e, g: "Still owe after their event" })), ...(open ?? []).map((e) => ({ e, g: "Coming up" }))];
-  }, [typed, found, open, owing]);
+  }, [typed, found, open, owing, finished, forCosts]);
   return (
-    <Field label="Customer or booking" htmlFor={id} error={error}>
+    <Field label={forCosts ? "For an event" : "Customer or booking"} htmlFor={id} error={error} optional={forCosts} hint={forCosts ? "Counts in that event's profit" : undefined}>
       <Combobox
         id={id}
         options={options}
@@ -438,13 +441,13 @@ export function EventPicker({ value, onChange, error }: { value: EventRow | null
                   {e.event_type} · <Day date={e.event_date} /> · {e.booking_ref}
                 </span>
               </span>
-              <span className="num text-xs muted">{left > 0 ? `${rs(left)} left` : "Paid"}</span>
+              {!forCosts && <span className="num text-xs muted">{left > 0 ? `${rs(left)} left` : "Paid"}</span>}
             </>
           );
         }}
         placeholder="Name, phone or booking number"
         invalid={!!error}
-        autoFocus={!value}
+        autoFocus={!value && !forCosts}
       />
     </Field>
   );

@@ -1,7 +1,7 @@
 import { rs } from "@/shared/money";
 import type * as S from "@/shared/schemas";
 import { sql, type Ctx, type Tx } from "@/server/core/db";
-import { AppError } from "@/server/core/errors";
+import { AppError, notFound } from "@/server/core/errors";
 import { audit, getAccount, lineVat, moneyAccount, post, systemAccounts, type LineIn, type Posted } from "@/server/core/ledger";
 
 /** Paid on the spot: electricity, fuel, wages, repairs */
@@ -9,6 +9,7 @@ export async function expense(tx: Tx, ctx: Ctx, v: S.In<typeof S.expense>): Prom
   const from = await moneyAccount(tx, ctx, v.accountId);
   const acc = await systemAccounts(tx, ctx);
   const { vat_registered } = await tx.one<{ vat_registered: boolean }>(sql`select vat_registered from tenants where id = ${ctx.tenantId}`);
+  if (v.eventId && !(await tx.maybe(sql`select 1 from events where tenant_id = ${ctx.tenantId} and id = ${v.eventId}`))) throw notFound("This event");
   const lines: LineIn[] = [];
   let vat = 0;
   let total = 0;
@@ -16,7 +17,7 @@ export async function expense(tx: Tx, ctx: Ctx, v: S.In<typeof S.expense>): Prom
     const a = await getAccount(tx, ctx, l.accountId);
     if (a.category !== "Expense" && a.profile !== "Other Asset") throw new AppError("NOT_EXPENSE", `${a.name} is not an expense account.`);
     const t = lineVat(l);
-    lines.push({ account: a.id, debit: vat_registered ? l.net : l.net + t, memo: l.description });
+    lines.push({ account: a.id, debit: vat_registered ? l.net : l.net + t, memo: l.description, eventId: v.eventId ?? null });
     if (vat_registered) vat += t;
     total += l.net + t;
   }

@@ -18,6 +18,8 @@ export interface EntryIn {
   date: string;
   narration: string;
   reference?: string;
+  /** The VAT bill number from the venue's own bill book, kept with the entry */
+  billBookNo?: string;
   method?: string;
   payee?: string;
   eventId?: number | null;
@@ -42,8 +44,8 @@ export async function post(tx: Tx, ctx: Ctx, e: EntryIn): Promise<Posted> {
   if (debit !== credit || lines.length < 2) throw new AppError("UNBALANCED", "Debits and credits must be equal.");
   await ensurePeriod(tx, ctx, e.date);
   const entry = await tx.one<Posted>(sql`
-    insert into journal_entries (tenant_id, number, type, entry_date, period_id, amount, narration, reference, method, payee, event_id, supplier_id, reversal_of, source_key, created_by, created_by_name, created_at)
-    values (${ctx.tenantId}, '', ${e.type}, ${e.date}, 0, ${debit}, ${e.narration}, ${e.reference ?? ""}, ${e.method ?? ""}, ${e.payee ?? ""}, ${e.eventId ?? null}, ${e.supplierId ?? null},
+    insert into journal_entries (tenant_id, number, type, entry_date, period_id, amount, narration, reference, bill_book_no, method, payee, event_id, supplier_id, reversal_of, source_key, created_by, created_by_name, created_at)
+    values (${ctx.tenantId}, '', ${e.type}, ${e.date}, 0, ${debit}, ${e.narration}, ${e.reference ?? ""}, ${e.billBookNo ?? ""}, ${e.method ?? ""}, ${e.payee ?? ""}, ${e.eventId ?? null}, ${e.supplierId ?? null},
       ${e.reversalOf ?? null}, ${e.sourceKey ?? null}, ${ctx.userId}, ${ctx.userName}, coalesce(${ctx.clock ?? null}::timestamptz, now()))
     returning id, number`);
   const col = <K extends keyof LineIn>(k: K) => lines.map((l) => l[k] ?? null);

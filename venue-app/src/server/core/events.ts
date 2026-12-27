@@ -127,6 +127,7 @@ export async function collect(tx: Tx, ctx: Ctx, id: number, v: S.In<typeof S.col
     payee: e.customer_name,
     method,
     reference: v.reference,
+    billBookNo: v.billBookNo,
     sourceKey: v.sourceKey,
     narration: v.opening ? `Advance already held for ${e.customer_name} when the books were opened` : `${label} from ${e.customer_name}${v.note ? ` – ${v.note}` : ""}`,
     lines: [
@@ -165,6 +166,7 @@ export async function complete(tx: Tx, ctx: Ctx, id: number, v: S.In<typeof S.co
     eventId: id,
     payee: e.customer_name,
     reference: e.booking_ref,
+    billBookNo: v.billBookNo,
     sourceKey: key(n),
     narration: `${e.event_type} for ${e.customer_name} completed`,
     lines: [
@@ -176,15 +178,15 @@ export async function complete(tx: Tx, ctx: Ctx, id: number, v: S.In<typeof S.co
       { account: acc.vat_output, credit: e.vat_amount },
     ],
   });
-  await salesDocument(tx, ctx, "invoice", p, date, e, e.taxable, e.vat_amount, "");
+  await salesDocument(tx, ctx, "invoice", p, date, e, e.taxable, e.vat_amount, "", v.billBookNo);
   await tx.run(sql`update events set status = 'completed', recognition_no = ${n}, updated_at = now() where tenant_id = ${ctx.tenantId} and id = ${id}`);
   await audit(tx, ctx, "Completed event", `${who(e)}: ${rs(e.total)} recognised as income, ${rs(e.total - applied)} still to collect`, "event", id);
   return { ...p, already: false };
 }
 
-async function salesDocument(tx: Tx, ctx: Ctx, kind: "invoice" | "credit_note", p: Posted, date: string, e: EventRow, taxable: number, vat: number, reason: string) {
-  await tx.run(sql`insert into sales_documents (tenant_id, kind, number, doc_date, event_id, entry_id, buyer_name, buyer_pan, taxable, vat, reason)
-    values (${ctx.tenantId}, ${kind}, ${p.number}, ${date}, ${e.id}, ${p.id}, ${e.customer_name}, ${e.customer_pan}, ${taxable}, ${vat}, ${reason})`);
+async function salesDocument(tx: Tx, ctx: Ctx, kind: "invoice" | "credit_note", p: Posted, date: string, e: EventRow, taxable: number, vat: number, reason: string, billBookNo = "") {
+  await tx.run(sql`insert into sales_documents (tenant_id, kind, number, doc_date, event_id, entry_id, buyer_name, buyer_pan, taxable, vat, reason, bill_book_no)
+    values (${ctx.tenantId}, ${kind}, ${p.number}, ${date}, ${e.id}, ${p.id}, ${e.customer_name}, ${e.customer_pan}, ${taxable}, ${vat}, ${reason}, ${billBookNo})`);
 }
 
 /** Invoices minus credit notes so far */
@@ -302,6 +304,21 @@ export async function cancel(tx: Tx, ctx: Ctx, id: number, reason: string): Prom
   await tx.run(sql`update events set status = 'cancelled', updated_at = now() where tenant_id = ${ctx.tenantId} and id = ${id}`);
   await audit(tx, ctx, "Cancelled event", `${who(e)} – ${reason}${advances ? `. ${rs(advances)} still held` : ""}`, "event", id);
   return { held: advances };
+}
+
+/**
+ * Cancel as the front desk does it: one step, one reason. What the venue's terms give back is refunded, and the rest
+ * of the advance is kept as a cancellation fee (or stays held, with keepRest off, for a family moving to a new date).
+ * Built from the same cancel, refund and keep steps, so the books come out exactly as if they were done one by one.
+ */
+export async function cancelAndSettle(tx: Tx, ctx: Ctx, id: number, v: S.In<typeof S.cancelSettle>): Promise<{ held: number; refund: Posted | null; kept: Posted | null }> {
+  const { held } = await cancel(tx, ctx, id, v.reason);
+  if (v.refund > held) throw new AppError("OVER_HELD", `We hold ${rs(held)} for this customer. The refund cannot be more.`, 409, { held });
+  const e = await lock(tx, ctx, id);
+  const refund = v.refund > 0 ? await payBack(tx, ctx, e, { amount: v.refund, accountId: v.accountId!, date: v.date, reason: `Cancelled – ${v.reason}`, reference: v.reference, sourceKey: v.sourceKey && `${v.sourceKey}:refund` }) : null;
+  const rest = held - v.refund;
+  const kept = rest > 0 && v.keepRest ? await forfeit(tx, ctx, id, { amount: rest, date: v.date, reason: `Cancellation fee – ${v.reason}` }) : null;
+  return { held, refund, kept };
 }
 
 export async function reinstate(tx: Tx, ctx: Ctx, id: number, reason: string): Promise<{ id: number }> {

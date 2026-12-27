@@ -3,6 +3,7 @@ import type { AccountCategory, AccountProfile } from "@/shared/types";
 import { sql, type Ctx, type Tx } from "@/server/core/db";
 import { notFound } from "@/server/core/errors";
 import { getAccount, todayFor } from "@/server/core/ledger";
+import { cursor } from "@/server/core/lists";
 
 // Every number here is added up from posted ledger lines at the moment of asking. Nothing is cached, so a report can never be stale.
 
@@ -164,8 +165,13 @@ function age<T extends { due: number; days: number }>(rows: T[]) {
 // ---------- VAT ----------
 
 export async function vat(tx: Tx, ctx: Ctx, from: string, to: string) {
-  const sales = await tx.many<{ id: number; kind: string; number: string; doc_date: string; buyer_name: string; buyer_pan: string; taxable: number; vat: number; total: number; entry_id: number; event_id: number }>(sql`
-    select id, kind, number, doc_date, buyer_name, buyer_pan, taxable, vat, total, entry_id, event_id from sales_documents where tenant_id = ${ctx.tenantId} and doc_date between ${from} and ${to} order by doc_date, id`);
+  // bill_book_no: the VAT bill from the venue's own bill book. Given at completion, or else on the latest receipt
+  const sales = await tx.many<{ id: number; kind: string; number: string; doc_date: string; buyer_name: string; buyer_pan: string; taxable: number; vat: number; total: number; entry_id: number; event_id: number; bill_book_no: string }>(sql`
+    select d.id, d.kind, d.number, d.doc_date, d.buyer_name, d.buyer_pan, d.taxable, d.vat, d.total, d.entry_id, d.event_id,
+      coalesce(nullif(d.bill_book_no, ''), case when d.kind = 'invoice' and exists (select 1 from journal_entries ie where ie.tenant_id = d.tenant_id and ie.id = d.entry_id and ie.type = 'event_income') then (
+        select j.bill_book_no from journal_entries j where j.tenant_id = d.tenant_id and j.event_id = d.event_id and j.type = 'collection' and j.bill_book_no <> ''
+          and not exists (select 1 from journal_entries r where r.tenant_id = j.tenant_id and r.reversal_of = j.id) order by j.id desc limit 1) end, '') as bill_book_no
+    from sales_documents d where d.tenant_id = ${ctx.tenantId} and d.doc_date between ${from} and ${to} order by d.doc_date, d.id`);
   const purchases = await tx.many<{ entry_id: number; number: string; type: string; entry_date: string; payee: string; pan: string; reference: string; value: number; vat: number }>(sql`
     select e.id as entry_id, e.number, e.type, e.entry_date, e.payee, coalesce(s.pan, '') as pan, e.reference,
       sum(case when a.category = 'Expense' or a.profile in ('Inventory / Purchases', 'Other Asset') then l.debit - l.credit else 0 end)::bigint as value,
@@ -182,6 +188,87 @@ export async function vat(tx: Tx, ctx: Ctx, from: string, to: string) {
       coalesce(sum(l.credit - l.debit) filter (where a.system_key = 'tds'), 0)::bigint as tds
     from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = ${ctx.tenantId}`);
   return { from, to, sales, purchases, output, input, net: output - input, taxableSales: sales.reduce((a, s) => a + sign(s.kind) * s.taxable, 0), purchaseValue: purchases.reduce((a, p) => a + p.value, 0), unpaid: bal };
+}
+
+// ---------- the desk: cash check by staff, profit per event ----------
+
+/**
+ * Money each person took on one day, by the account it went into, to count the drawer against.
+ * Customer payments only; a payment that was later reversed is left out.
+ */
+export async function takings(tx: Tx, ctx: Ctx, date: string) {
+  const rows = await tx.many<{ staff: string; account_id: number; account: string; profile: string; amount: number; receipts: number }>(sql`
+    select j.created_by_name as staff, a.id as account_id, a.name as account, a.profile, sum(l.debit)::bigint as amount, count(distinct j.id)::int as receipts
+    from journal_entries j join journal_lines l on l.tenant_id = j.tenant_id and l.entry_id = j.id join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id
+    where j.tenant_id = ${ctx.tenantId} and j.type = 'collection' and j.entry_date = ${date} and l.debit > 0 and a.profile in ('Cash', 'Bank / Wallet')
+      and not exists (select 1 from journal_entries r where r.tenant_id = j.tenant_id and r.reversal_of = j.id)
+    group by j.created_by_name, a.id order by a.profile = 'Cash' desc, a.code`);
+  const accounts = [...new Map(rows.map((r) => [r.account_id, { id: r.account_id, name: r.account, profile: r.profile }])).values()];
+  const staff = [...new Set(rows.map((r) => r.staff))].sort().map((name) => {
+    const mine = rows.filter((r) => r.staff === name);
+    return {
+      name,
+      byAccount: Object.fromEntries(mine.map((r) => [r.account_id, r.amount])) as Record<number, number>,
+      cash: mine.filter((r) => r.profile === "Cash").reduce((a, r) => a + r.amount, 0),
+      total: mine.reduce((a, r) => a + r.amount, 0),
+    };
+  });
+  const receipts = await tx.one<{ n: number }>(sql`select count(*)::int as n from journal_entries j where j.tenant_id = ${ctx.tenantId} and j.type = 'collection' and j.entry_date = ${date} and exists (select 1 from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = j.tenant_id and l.entry_id = j.id and l.debit > 0 and a.profile in ('Cash', 'Bank / Wallet')) and not exists (select 1 from journal_entries r where r.tenant_id = j.tenant_id and r.reversal_of = j.id)`);
+  return { date, accounts, staff, receipts: receipts.n, cash: staff.reduce((a, s) => a + s.cash, 0), total: staff.reduce((a, s) => a + s.total, 0) };
+}
+
+/**
+ * What each completed event really earned: its income without VAT, after extra charges and credit notes,
+ * less the bills and expenses entered for it (stock bought for it too, where kitchen stock is tracked), and any due written off.
+ */
+export async function eventProfit(tx: Tx, ctx: Ctx, from: string, to: string) {
+  const rows = await tx.many<{ id: number; booking_ref: string; customer_name: string; event_type: string; event_date: string; hall: string; guests: number; income: number; costs: number; food: number; profit: number }>(sql`
+    select e.id, e.booking_ref, e.customer_name, e.event_type, e.event_date, e.hall, e.guests, m.income, m.costs, m.food, m.income - m.costs as profit
+    from events e cross join lateral (
+      select coalesce(sum(l.credit - l.debit) filter (where a.category = 'Income'), 0)::bigint as income,
+        coalesce(sum(l.debit - l.credit) filter (where a.category = 'Expense' or a.profile = 'Inventory / Purchases'), 0)::bigint as costs,
+        coalesce(sum(l.debit - l.credit) filter (where a.profile in ('Credit Purchase Expense', 'Inventory / Purchases')), 0)::bigint as food
+      from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = e.tenant_id and l.event_id = e.id) m
+    where e.tenant_id = ${ctx.tenantId} and e.status = 'completed' and e.event_date between ${from} and ${to} order by e.event_date, e.id`);
+  const sum = (k: "income" | "costs" | "food" | "profit") => rows.reduce((a, r) => a + r[k], 0);
+  return { from, to, rows, income: sum("income"), costs: sum("costs"), food: sum("food"), profit: sum("profit"), withCosts: rows.filter((r) => r.costs > 0).length };
+}
+
+// ---------- the Accounts page ----------
+
+/** Balances now, and this month beside the whole of last month */
+export async function accountsOverview(tx: Tx, ctx: Ctx) {
+  const month = await periodFor(tx, ctx, todayFor(ctx));
+  const end = addDays(month.start_date, -1);
+  const before = await tx.maybe<{ id: number; key: string; label: string; status: string; start_date: string; end_date: string }>(sql`select id, key, label, status, start_date, end_date from periods where tenant_id = ${ctx.tenantId} and end_date = ${end}`);
+  const held = await tx.one<{ advances: number; due: number }>(sql`
+    select coalesce(sum(l.credit - l.debit) filter (where a.system_key = 'advances'), 0)::bigint as advances, coalesce(sum(l.debit - l.credit) filter (where a.system_key = 'receivable'), 0)::bigint as due
+    from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = ${ctx.tenantId} and a.system_key in ('advances', 'receivable')`);
+  const vat = (from: string, to: string) => tx.one<{ v: number }>(sql`select coalesce(sum(case kind when 'invoice' then vat else -vat end), 0)::bigint as v from sales_documents where tenant_id = ${ctx.tenantId} and doc_date between ${from} and ${to}`).then((r) => r.v);
+  return {
+    ...held,
+    month: { ...month, vat: await vat(month.start_date, month.end_date) },
+    before: before && { ...before, vat: await vat(before.start_date, before.end_date) },
+    pl: await profitLoss(tx, ctx, month.start_date, month.end_date, before?.start_date ?? end, before?.end_date ?? end),
+  };
+}
+
+const JOURNAL_PAGE = 100;
+/** Every entry with its debit and credit lines, oldest first. The totals cover the whole period, not only this page. */
+export async function journal(tx: Tx, ctx: Ctx, f: { from: string; to: string; cursor?: string }) {
+  const c = cursor(f.cursor);
+  const found = await tx.many<{ id: number; number: string; type: string; entry_date: string; narration: string; event_id: number | null; reversal_of: number | null }>(sql`
+    select id, number, type, entry_date, narration, event_id, reversal_of from journal_entries
+    where tenant_id = ${ctx.tenantId} and entry_date between ${f.from} and ${f.to} and ${c ? sql`(entry_date, id) > (${c[0]}::date, ${c[1]}::bigint)` : sql`true`}
+    order by entry_date, id limit ${JOURNAL_PAGE + 1}`);
+  const entries = found.slice(0, JOURNAL_PAGE);
+  const lines = await tx.many<{ entry_id: number; line_no: number; account_id: number; account: string; debit: number; credit: number }>(sql`
+    select l.entry_id, l.line_no, a.id as account_id, a.name as account, l.debit, l.credit from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id
+    where l.tenant_id = ${ctx.tenantId} and l.entry_id = any(${entries.map((e) => e.id)}::bigint[]) order by l.entry_id, l.line_no`);
+  const totals = await tx.one<{ entries: number; debit: number; credit: number }>(sql`
+    select count(distinct entry_id)::int as entries, coalesce(sum(debit), 0)::bigint as debit, coalesce(sum(credit), 0)::bigint as credit from journal_lines where tenant_id = ${ctx.tenantId} and entry_date between ${f.from} and ${f.to}`);
+  const last = entries.at(-1);
+  return { rows: entries.map((e) => ({ ...e, lines: lines.filter((l) => l.entry_id === e.id) })), totals, next: found.length > JOURNAL_PAGE && last ? `${last.entry_date}_${last.id}` : null };
 }
 
 // ---------- home ----------

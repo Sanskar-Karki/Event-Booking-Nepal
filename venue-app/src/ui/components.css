@@ -9,7 +9,7 @@
 }
 .btn:active:not(:disabled) { transform: scale(0.98); }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
-.btn-primary { background: var(--accent); color: var(--on-accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), var(--shadow-sm); }
+.btn-primary { background: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-sm); }
 .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
 .btn-secondary { background: var(--surface); border-color: var(--line-2); box-shadow: var(--shadow-sm); }
 .btn-secondary:hover:not(:disabled) { border-color: var(--text-3); }
@@ -23,7 +23,7 @@
 .btn-block { width: 100%; flex-shrink: 1; min-width: 0; } /* two side by side share the row */
 .btn-start { justify-content: flex-start; }
 .btn .kbd { margin-left: auto; }
-.btn-primary .kbd { background: rgba(255, 255, 255, 0.45); border-color: transparent; color: var(--on-accent); }
+.btn-primary .kbd { background: rgba(255, 255, 255, 0.18); border-color: transparent; color: var(--on-accent); }
 
 .icon-btn {
   display: inline-grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; padding: 0;
@@ -87,7 +87,7 @@ a.list-row:focus-visible, button.list-row:focus-visible { outline-offset: -2px; 
 .avatar { display: inline-grid; place-items: center; flex-shrink: 0; border-radius: 50%; font-weight: 500; background: var(--fill); color: var(--text-2); user-select: none; }
 
 .paidbar { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
-.paidbar > span { display: block; width: 100%; height: 100%; border-radius: 3px; background: var(--accent); box-shadow: inset 0 0 0 1px rgba(138, 98, 0, 0.2); transform-origin: left; transition: transform 300ms var(--ease); }
+.paidbar > span { display: block; width: 100%; height: 100%; border-radius: 3px; background: var(--pos); transform-origin: left; transition: transform 300ms var(--ease); }
 .paidbar.is-full > span { background: var(--pos); box-shadow: none; }
 
 /* ---------- empty, note, loading ---------- */
@@ -299,6 +299,10 @@ html:has(.sheet[open]) .toasts { bottom: auto; top: 12px; }
 }
 
 /* ---------- "what this does" preview in forms ---------- */
+/* "More details" and "What this does": a quiet line that opens the rest */
+.more-details { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--text-2); font-size: 13px; }
+.more-details:hover { color: var(--text); }
+@media (max-width: 599px) { .more-details { min-height: 44px; } }
 .preview { border: 1px solid var(--line); border-radius: var(--radius); background: var(--subtle); }
 .preview-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 0 12px; }
 .preview-lines { display: flex; flex-direction: column; gap: 5px; padding: 4px 12px 10px; }

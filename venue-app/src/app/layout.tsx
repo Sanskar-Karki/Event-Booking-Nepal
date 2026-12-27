@@ -30,8 +30,8 @@ export const metadata: Metadata = { title: { default: "Sewa for Business", templ
 // the browser bar takes the page colour; these two must match --bg in src/ui/tokens.css
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F8F7F4" },
-    { media: "(prefers-color-scheme: dark)", color: "#222831" },
+    { media: "(prefers-color-scheme: light)", color: "#FBF5E4" },
+    { media: "(prefers-color-scheme: dark)", color: "#18181B" },
   ],
 };
 

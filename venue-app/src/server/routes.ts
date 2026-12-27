@@ -15,6 +15,7 @@ import * as money from "./modules/accounts/money";
 import * as periods from "./modules/accounts/periods";
 import * as reports from "./modules/accounts/reports";
 import * as setup from "./core/setup";
+import { logPrint } from "./core/prints";
 
 const none = z.object({}).passthrough();
 const num = (q: Query, k: string) => (/^\d{1,15}$/.test(q.get(k) ?? "") ? Number(q.get(k)) : undefined);
@@ -60,6 +61,17 @@ get("/overview", "events.view", async (tx, ctx) => {
   return { ...full, start: start.entries < 10 ? start : undefined, money: await lists.moneyAccounts(tx, ctx), cash: await reports.cashTrend(tx, ctx, 60), bills: { ...b.totals, next: b.rows.slice(0, 5) }, toClose };
 });
 
+// ---------- money: owed, received ----------
+get("/money", "events.view", async (tx, ctx) => {
+  const month = await reports.periodFor(tx, ctx, todayFor(ctx));
+  return lists.desk(tx, ctx, month);
+});
+// money taken from and given back to customers, which the front desk may see as well
+get("/money/received", "events.view", (tx, ctx, q) => {
+  const [from, to] = range(q);
+  return lists.entries(tx, ctx, { type: "collection,refund", from, to, cursor: str(q, "cursor") });
+});
+
 // ---------- events ----------
 get("/events", "events.view", (tx, ctx, q) => lists.events(tx, ctx, { view: (str(q, "view") ?? "all") as lists.EventView, q: str(q, "q") ?? "", cursor: str(q, "cursor") }));
 get("/events/:id", "events.view", (tx, ctx, _q, p) => lists.event(tx, ctx, Number(p.id)));
@@ -73,6 +85,7 @@ change("POST", "/events/:id/collections", "money.collect", S.collect, (tx, ctx, 
 change("POST", "/events/:id/complete", "events.manage", S.complete, (tx, ctx, v, p) => ev.complete(tx, ctx, Number(p.id), v));
 change("POST", "/events/:id/undo-completion", "books.reverse", S.eventReason, (tx, ctx, v, p) => ev.undoComplete(tx, ctx, Number(p.id), v));
 change("POST", "/events/:id/cancel", "events.manage", S.eventReason, (tx, ctx, v, p) => ev.cancel(tx, ctx, Number(p.id), v.reason));
+change("POST", "/events/:id/cancel-settle", "refunds", S.cancelSettle, (tx, ctx, v, p) => ev.cancelAndSettle(tx, ctx, Number(p.id), v));
 change("POST", "/events/:id/reinstate", "events.manage", S.eventReason, (tx, ctx, v, p) => ev.reinstate(tx, ctx, Number(p.id), v.reason));
 change("POST", "/events/:id/refunds", "refunds", S.refund, (tx, ctx, v, p) => ev.refund(tx, ctx, Number(p.id), v));
 change("POST", "/events/:id/credit-notes", "refunds", S.creditNote, (tx, ctx, v, p) => ev.creditNote(tx, ctx, Number(p.id), v));
@@ -105,6 +118,8 @@ get("/entries/:id", "events.view", async (tx, ctx, _q, p) => {
   if (!ctx.can("books.view") && !e.entry.event_id) throw new AppError("FORBIDDEN", `Your role (${ctx.role}) cannot see this transaction.`, 403);
   return { ...e, reversible: money.reversible(e.entry.type as never) && !e.entry.reversed_by };
 });
+// a printout is counted before it is printed: the first is the original, every later one a copy
+change("POST", "/entries/:id/prints", "events.view", none, (tx, ctx, _v, p) => logPrint(tx, ctx, Number(p.id)));
 change("POST", "/entries/:id/reverse", "books.reverse", S.reverse, (tx, ctx, v, p) => money.reverse(tx, ctx, Number(p.id), v));
 change("POST", "/entries/:id/files", "money.collect", S.attachment, async (tx, ctx, v, p) => {
   const bytes = Buffer.from(v.base64, "base64");
@@ -144,8 +159,16 @@ get("/reports/cash-flow", "reports.view", (tx, ctx, q) => reports.cashFlow(tx, c
 get("/reports/receivables", "reports.view", (tx, ctx) => reports.receivables(tx, ctx));
 get("/reports/payables", "reports.view", (tx, ctx) => reports.payables(tx, ctx));
 get("/reports/vat", "reports.view", (tx, ctx, q) => reports.vat(tx, ctx, ...range(q)));
+get("/reports/takings", "reports.view", (tx, ctx, q) => reports.takings(tx, ctx, day(q, "date") ?? todayFor(ctx)));
+get("/reports/event-profit", "reports.view", (tx, ctx, q) => reports.eventProfit(tx, ctx, ...range(q)));
 get("/reports/ledger/:id", "books.view", (tx, ctx, q, p) => reports.ledger(tx, ctx, Number(p.id), ...range(q)));
 get("/reports/health", "books.view", (tx, ctx) => books.health(tx, ctx));
+
+get("/books/overview", "books.view", async (tx, ctx) => ({ ...(await reports.accountsOverview(tx, ctx)), money: await lists.moneyAccounts(tx, ctx) }));
+get("/books/journal", "books.view", (tx, ctx, q) => {
+  const [from, to] = range(q);
+  return reports.journal(tx, ctx, { from, to, cursor: str(q, "cursor") });
+});
 
 // ---------- months ----------
 get("/periods", "reports.view", (tx, ctx) => periods.listPeriods(tx, ctx));

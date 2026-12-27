@@ -67,6 +67,24 @@ export function Form({ title, subtitle, submit, label, saving, error, children, 
   );
 }
 
+/**
+ * The fields most people never need, out of the way until asked for. It opens by itself when one of them already
+ * holds a value or has an error (pass that as `open`), so nothing is saved from a field nobody saw.
+ */
+export function MoreDetails({ children, open, summary }: { children: React.ReactNode; open?: boolean; summary?: string }) {
+  const [shown, setShown] = useState(false);
+  // once open, it stays open: clearing the last field inside must not take it away mid-typing
+  if (open && !shown) setShown(true);
+  if (shown || open) return <>{children}</>;
+  return (
+    <button type="button" className="more-details" aria-expanded={false} onClick={() => setShown(true)}>
+      <ChevronDown size={14} />
+      More details
+      {summary && <span className="faint">· {summary}</span>}
+    </button>
+  );
+}
+
 export interface PreviewLine {
   account: number | null | undefined;
   debit?: number;
@@ -81,9 +99,20 @@ export function Preview({ lines, note }: { lines: PreviewLine[]; note?: React.Re
   const accounts = useAccounts();
   const { can } = useSession();
   const [entry, setEntry] = useState(false);
+  const [open, setOpen] = useState(false);
   const real = lines.filter((l) => (l.debit || l.credit) && l.account).map((l) => ({ ...l, a: accounts.find((a) => a.id === l.account)! })).filter((l) => l.a);
   if (!real.length) return null;
   const balances = can("books.view");
+  if (!open)
+    return (
+      <div className="col gap-4">
+        {note && <div className="caption">{note}</div>}
+        <button type="button" className="more-details" aria-expanded={false} onClick={() => setOpen(true)}>
+          <ChevronDown size={14} />
+          What this does in the books
+        </button>
+      </div>
+    );
   return (
     <div className="preview">
       <div className="preview-head">

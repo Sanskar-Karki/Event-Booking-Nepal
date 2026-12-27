@@ -12,7 +12,7 @@ import { AccountPicker, AmountInput, DateInput, EventPicker, Field, MoneyPicker,
 import { Day, Note } from "../kit";
 import { useAccounts, useMoneyAccounts, useSession, useVenue } from "../session";
 import { AccountForm, CancelForm, ChargeForm, CompleteForm, CreditForm, EventForm, KeepForm, OpeningForm, RefundForm, ReinstateForm, SupplierForm, UndoForm, WriteOffForm } from "./flows-more";
-import { Form, Preview, useFiles, usePost } from "./frame";
+import { Form, MoreDetails, Preview, useFiles, usePost } from "./frame";
 import type { Flow, Preset } from "./panel";
 import css from "./flows.module.css";
 
@@ -60,6 +60,8 @@ function Collect({ preset }: { preset: Preset }) {
   const [money, setMoney] = useState<number | null>(preset.moneyId ?? null);
   const [date, setDate] = useState(today);
   const [reference, setReference] = useState("");
+  const [billBookNo, setBillBookNo] = useState("");
+  const { venue } = useVenue();
   const [over, setOver] = useState(false);
   const account = money ?? into;
   const done = event?.status === "completed";
@@ -75,7 +77,7 @@ function Collect({ preset }: { preset: Preset }) {
       error={error}
       disabled={!event || !amount || !account || (tooMuch && !over)}
       label={amount ? `Save ${rs(amount)}` : "Save payment"}
-      submit={() => void post(`/events/${event!.id}/collections`, { amount, accountId: account, date, reference, allowOver: tooMuch }, `${rs(amount!)} from ${event!.customer_name} saved`)}
+      submit={() => void post(`/events/${event!.id}/collections`, { amount, accountId: account, date, reference, billBookNo, allowOver: tooMuch }, `${rs(amount!)} from ${event!.customer_name} saved`)}
     >
       <EventPicker value={event} onChange={(e) => (setEvent(e), setOver(false))} error={error?.fields.event} />
       <Field label="Amount" htmlFor="amount" hint={event && (left > 0 ? `${rs(left)} left` : "Fully paid")} error={error?.fields.amount}>
@@ -88,10 +90,13 @@ function Collect({ preset }: { preset: Preset }) {
         </div>
       )}
       <MoneyPicker label="Received in" value={account} onChange={(id) => (setInto(id), setMoney(id))} error={error?.fields.accountId} />
-      <div className={css.pair}>
-        <DateInput label="Date" value={date} onChange={setDate} error={error?.fields.date} className={css.date} />
-        <TextInput label="Reference" optional value={reference} onChange={setReference} placeholder="Txn or cheque no." className={css.rest} />
-      </div>
+      <MoreDetails open={date !== today || !!reference || !!error?.fields.date || !!error?.fields.reference} summary="date, reference">
+        <div className={css.pair}>
+          <DateInput label="Date" value={date} onChange={setDate} error={error?.fields.date} className={css.date} />
+          <TextInput label="Reference" optional value={reference} onChange={setReference} placeholder="Txn or cheque no." className={css.rest} />
+        </div>
+      </MoreDetails>
+      {venue?.vat_registered && <TextInput label="VAT bill no." optional value={billBookNo} onChange={setBillBookNo} placeholder="4431" hint="From your own bill book or billing software. This receipt is not a tax invoice." error={error?.fields.billBookNo} />}
       {event && amount ? (
         <Preview
           lines={[{ account, debit: amount }, { account: sys.receivable, credit: toDue }, { account: sys.advances, credit: amount - toDue }]}
@@ -121,6 +126,7 @@ function Expense({ preset }: { preset: Preset }) {
   const [hasVat, setHasVat] = useState(false);
   const [hasTds, setHasTds] = useState(false);
   const [tds, setTds] = useState<number | null>(null);
+  const [forEvent, setForEvent] = useState<Parameters<typeof EventPicker>[0]["value"]>(preset.event ?? null);
   const accounts = useAccounts();
   const from = money ?? last;
   const bp = hasVat && vatRate ? vatRate.rate_bp : 0;
@@ -140,7 +146,7 @@ function Expense({ preset }: { preset: Preset }) {
       submit={() =>
         void post(
           "/expenses",
-          { date, accountId: from, payee, reference, tds: held, lines: [{ accountId: account, description: text.trim() || name, net, vatRateBp: bp, ...(bp ? { vat } : {}) }] },
+          { date, accountId: from, payee, reference, tds: held, eventId: forEvent?.id, lines: [{ accountId: account, description: text.trim() || name, net, vatRateBp: bp, ...(bp ? { vat } : {}) }] },
           `${name} ${rs(amount!)} saved`,
           files.upload,
         )
@@ -150,13 +156,18 @@ function Expense({ preset }: { preset: Preset }) {
         <AmountInput id="amount" big autoFocus value={amount} onChange={setAmount} />
       </Field>
       <AccountPicker label="What was it for?" value={account} onChange={setAccount} profiles={EXPENSE_PROFILES} placeholder="Electricity, wages, repairs…" error={error?.fields["lines.0.accountId"]} />
-      <TextInput label="Details" optional value={text} onChange={setText} placeholder="Plumber for the kitchen sink" error={error?.fields["lines.0.description"]} />
       <MoneyPicker label="Paid from" value={from} onChange={(id) => (setLast(id), setMoney(id))} needs={amount ?? 0} />
+      <MoreDetails
+        open={!!text || date !== today || !!payee || !!reference || !!forEvent || hasVat || hasTds || ["lines.0.description", "date", "eventId", "tds"].some((k) => error?.fields[k])}
+        summary="details, date, paid to, event, VAT"
+      >
+      <TextInput label="Details" optional value={text} onChange={setText} placeholder="Plumber for the kitchen sink" error={error?.fields["lines.0.description"]} />
       <div className={css.pair}>
         <DateInput label="Date" value={date} onChange={setDate} error={error?.fields.date} className={css.date} />
         <TextInput label="Paid to" optional value={payee} onChange={setPayee} placeholder="Name" className={css.rest} />
       </div>
       <TextInput label="Receipt or reference no." optional value={reference} onChange={setReference} />
+      <EventPicker forCosts value={forEvent} onChange={setForEvent} error={error?.fields.eventId} />
       <div className="col gap-8">
           {vatRate && <Switchy on={hasVat} onChange={setHasVat} label={`The amount includes ${vatRate.name}`} hint={hasVat && amount ? `${rs(net)} cost and ${rs(vat)} VAT you can claim back` : "Only with a proper VAT bill in the venue's name"} />}
           <Switchy on={hasTds} onChange={setHasTds} label="Tax was withheld (TDS)" hint="You keep part of the payment and pay it to the tax office later" />
@@ -167,6 +178,7 @@ function Expense({ preset }: { preset: Preset }) {
             </div>
           )}
       </div>
+      </MoreDetails>
       {files.ui}
       {amount && account ? <Preview lines={[{ account, debit: net }, { account: sys.vat_input, debit: vat }, { account: sys.tds, credit: held }, { account: from, credit: amount - held }]} /> : null}
     </Form>
@@ -196,6 +208,7 @@ function BillForm({ preset }: { preset: Preset }) {
   const [lines, setLines] = useState<BillLine[]>([{ key: 0, account: null, text: "", amount: null }]);
   const [hasVat, setHasVat] = useState(false);
   const [paid, setPaid] = useState(false);
+  const [forEvent, setForEvent] = useState<Parameters<typeof EventPicker>[0]["value"]>(preset.event ?? null);
   const [from, setFrom] = useDefaultMoney("out");
   const bp = hasVat && vatRate ? vatRate.rate_bp : 0;
   const dueDate = days === null ? due || date : addDays(date, days);
@@ -221,6 +234,7 @@ function BillForm({ preset }: { preset: Preset }) {
             billNo, billDate: date, dueDate,
             lines: lines.map((l) => ({ accountId: l.account, description: l.text.trim() || accounts.find((a) => a.id === l.account)?.name, net: l.amount, vatRateBp: bp })),
             ...(paid ? { payNow: { accountId: from, amount: total } } : {}),
+            eventId: forEvent?.id,
           },
           `Bill of ${rs(total)} from ${supplier!.name} saved`,
           files.upload,
@@ -277,6 +291,9 @@ function BillForm({ preset }: { preset: Preset }) {
           )}
         </Field>
       )}
+      <MoreDetails open={!!forEvent || !!error?.fields.eventId} summary="for an event">
+        <EventPicker forCosts value={forEvent} onChange={setForEvent} error={error?.fields.eventId} />
+      </MoreDetails>
       {files.ui}
       {ready && total ? (
         <Preview
@@ -373,6 +390,7 @@ function Pay({ preset }: { preset: Preset }) {
         <AmountInput id="amount" big value={amount} onChange={(v) => (setTyped(v), setTouched(true))} />
       </Field>
       <MoneyPicker label="Pay from" value={from} onChange={(id) => (setLast(id), setMoney(id))} needs={(amount ?? 0) - held} />
+      <MoreDetails open={date !== today || !!reference || hasTds || !!error?.fields.date || !!error?.fields.reference} summary="date, reference, tax withheld">
       <div className={css.pair}>
         <DateInput label="Date" value={date} onChange={setDate} className={css.date} error={error?.fields.date} />
         <TextInput label="Reference" optional value={reference} onChange={setReference} placeholder="Cheque or txn no." className={css.rest} />
@@ -384,6 +402,7 @@ function Pay({ preset }: { preset: Preset }) {
           {tdsRates.length > 0 && amount ? <Quick options={tdsRates.map((r) => ({ label: r.name, run: () => setTds(taxOn(amount, r.rate_bp)) }))} /> : null}
         </div>
       )}
+      </MoreDetails>
       {amount && supplier && amount <= full ? <Preview lines={[{ account: sys.payable, debit: amount }, { account: sys.tds, credit: held }, { account: from, credit: amount - held }]} note="The cost was already counted when the bill was entered." /> : null}
     </Form>
   );
@@ -426,6 +445,7 @@ function Transfer({ preset }: { preset: Preset }) {
         <AmountInput id="amount" big autoFocus value={amount} onChange={setAmount} />
         {box && box.balance > 0 && <Quick options={[{ label: `All of it, ${rs(box.balance)}`, run: () => setAmount(box.balance), on: amount === box.balance }]} />}
       </Field>
+      <MoreDetails open={date !== today || !!fee || !!reference || !!error?.fields.date || !!error?.fields.fee} summary="date, fee, reference">
       <div className={css.pair}>
         <DateInput label="Date" value={date} onChange={setDate} className={css.date} error={error?.fields.date} />
         <Field label="Fee charged" optional className={css.rest} error={error?.fields.fee}>
@@ -433,6 +453,7 @@ function Transfer({ preset }: { preset: Preset }) {
         </Field>
       </div>
       <TextInput label="Reference" optional value={reference} onChange={setReference} placeholder="Deposit slip no." />
+      </MoreDetails>
       {amount && from && to ? <Preview lines={[{ account: from, credit: amount }, { account: to, debit: amount - (fee ?? 0) }, { account: sys.bank_charges, debit: fee ?? 0 }]} /> : null}
     </Form>
   );

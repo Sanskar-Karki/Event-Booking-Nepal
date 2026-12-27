@@ -41,13 +41,18 @@ export const eventUpdate = z.object(eventParts);
 /** Booking system: create or update by booking number */
 export const eventSync = eventCreate.extend({ bookingRef: text(60).min(1) });
 
-export const collect = z.object({ amount: money, accountId: id, date, method: opt(60), reference: opt(120), note: opt(), allowOver: z.boolean().default(false), opening: z.boolean().default(false), sourceKey });
-export const complete = z.object({ date: date.optional() });
+/** billBookNo: the VAT bill number from the venue's own bill book or billing software, when one was given */
+export const collect = z.object({ amount: money, accountId: id, date, method: opt(60), reference: opt(120), billBookNo: opt(40), note: opt(), allowOver: z.boolean().default(false), opening: z.boolean().default(false), sourceKey });
+export const complete = z.object({ date: date.optional(), billBookNo: opt(40) });
 export const refund = z.object({ amount: money, accountId: id, date, reason, reference: opt(120), sourceKey });
 export const creditNote = z.object({ amount: money, date, reason, refundFrom: id.optional(), reference: opt(120), sourceKey });
 export const extraCharge = z.object({ part: z.enum(["hall", "catering", "service"]), amount: money, description: text(200).min(3, "What was it for?"), date, sourceKey });
 export const eventReason = z.object({ date: date.optional(), reason });
 export const eventAmountReason = z.object({ amount: money, date, reason });
+/** Cancel in one step, as at the desk: pay back what the venue's terms give back, and keep the rest as a cancellation fee */
+export const cancelSettle = z
+  .object({ reason, date, refund: money0.default(0), accountId: id.optional(), keepRest: z.boolean().default(true), reference: opt(120), sourceKey })
+  .refine((v) => v.refund === 0 || v.accountId, { message: "Choose where the refund is paid from", path: ["accountId"] });
 
 // ---------- suppliers, bills ----------
 export const supplier = z.object({ name: text(200).min(2, "Enter the supplier's name"), phone: opt(40), pan: opt(20), address: opt(300) });
@@ -63,6 +68,8 @@ export const bill = z
     lines: z.array(billLine).min(1, "Add at least one line").max(100),
     opening: z.boolean().default(false),
     payNow: z.object({ accountId: id, amount: money, reference: opt(120) }).optional(),
+    /** Bought for one event: its cost then counts in that event's profit */
+    eventId: id.optional(),
     sourceKey,
   })
   .refine((b) => b.supplierId || b.supplier, { message: "Choose a supplier", path: ["supplierId"] })
@@ -84,6 +91,8 @@ export const expense = z.object({
   reference: opt(120),
   lines: z.array(z.object({ accountId: id, description: text(300).min(2, "What was it for?"), net: money, vatRateBp: bp.default(0), vat: money0.optional() })).min(1).max(50),
   tds: money0.default(0),
+  /** Spent for one event: it then counts in that event's profit */
+  eventId: id.optional(),
   sourceKey,
 });
 export const transfer = z.object({ date, fromId: id, toId: id, amount: money, fee: money0.default(0), reference: opt(200), sourceKey }).refine((t) => t.fromId !== t.toId, { message: "Choose two different accounts", path: ["toId"] }).refine((t) => t.fee < t.amount, { message: "The fee is larger than the transfer", path: ["fee"] });

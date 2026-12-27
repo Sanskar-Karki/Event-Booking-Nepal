@@ -31,7 +31,7 @@ Sample logins use the password `mandap-demo`, or one click on the sign-in page:
 |---|---|
 | `npm run venue` | Opens a real venue with empty books and an owner login |
 | `npm run db:reset` | Deletes everything in the local database and enters the samples again |
-| `npm test` | 58 tests against a real database |
+| `npm test` | 67 tests against a real database |
 | `npm run typecheck`, `npm run lint` | Code checks |
 
 ## The rules it keeps
@@ -60,11 +60,25 @@ Sample logins use the password `mandap-demo`, or one click on the sign-in page:
 | `src/ui/` | The look: colour tokens (light and dark), base styles, buttons, dialogs, the side panel, menus, the search list |
 | `src/components/`, `src/views/` | Screens. Every form is in `components/record/`; each screen keeps its own layout in a `.module.css` next to it |
 | `scripts/` | Setup, sample data (`scripts/sample/`), new venue |
-| `tests/` | `oracle.test.ts` compares the ledger with the prototype's own totals |
+| `tests/` | `oracle.test.ts` compares the ledger with the prototype's own totals; `demo-flow.test.ts` walks the Mandap demo's desk steps |
 
 Core never imports from a module. A new module (Booking next) gets its own folder in `src/server/modules/` and posts money through core, so a venue that adds Accounts later finds its books already there.
 
-**The look** follows the public site (`../Landing Page`): Instrument Sans, one gold accent for the main action, grey everywhere else, red only for money that is late. Every colour is a variable in `src/ui/tokens.css`; nothing else writes a colour. Fonts are stored in `src/app/fonts/`, so no page waits on another server.
+**Kept simple, like the Mandap demo**: the menu is Home, Money, Suppliers, Accounts, Bookings, Reports, Settings. Money has Owed, Received and Cash check by staff. Accounts has Overview, Ledger, Profit per event, and VAT and exports. Transactions, Account list, Close month and Activity sit on Reports under "For your accountant". Home is one to-do list and the next events. There is no Record menu: each action is a button on the page it belongs to, and search (⌘K) finds them all. Forms show the needed fields; the rest open with "More details".
+
+**Desk steps from the demo** (migration `005_desk_flow.sql`):
+
+| Step | Route |
+|---|---|
+| Cancel, refund part and keep the rest as a fee, in one step | `POST /api/v1/events/:id/cancel-settle` |
+| VAT bill no. from the venue's own bill book, on a payment or at completion | `billBookNo` on `/api/v1/events/:id/collections` and `/api/v1/events/:id/complete`; shown in the VAT sales register |
+| Print count: the first print says Original, every later one "Copy of original (n)". The log cannot be changed | `POST /api/v1/entries/:id/prints` |
+| Cash check by staff: who took how much, into which cash or wallet | `GET /api/v1/reports/takings?date=` |
+| Profit per event: income less the bills and expenses tagged to it | `GET /api/v1/reports/event-profit?from=&to=` |
+
+Printouts say "Not a tax invoice". The VAT bill itself comes from the venue's approved bill book or billing software.
+
+**The look** is cream with the blue opposite it on the colour wheel for the main action, red only for money that is late, set in Instrument Sans. Every colour is a variable in `src/ui/tokens.css`; nothing else writes a colour. Fonts are stored in `src/app/fonts/`, so no page waits on another server.
 
 **Browsers:** Safari 17 (iPhone iOS 17), Chrome 114, Edge 114 and Firefox 125, or newer. Menus and messages use the browser's own pop-up layer; older browsers still open the app, but menus show as plain boxes.
 

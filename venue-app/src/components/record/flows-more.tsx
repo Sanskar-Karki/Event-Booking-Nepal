@@ -10,7 +10,7 @@ import { PROFILE_CATEGORY, type AccountProfile } from "@/shared/types";
 import { AmountInput, DateInput, Field, MoneyPicker, Quick, Switchy, TextInput, useDefaultMoney } from "../fields";
 import { Note } from "../kit";
 import { useAccounts, useSession, useVenue } from "../session";
-import { Form, Preview, usePost } from "./frame";
+import { Form, MoreDetails, Preview, usePost } from "./frame";
 import { useSystem } from "./flows";
 import { usePanel, type Preset } from "./panel";
 import css from "./flows-more.module.css";
@@ -69,10 +69,7 @@ export function EventForm({ preset }: { preset: Preset }) {
       }}
     >
       <TextInput label="Customer" value={v.customerName} onChange={(customerName) => up({ customerName })} autoFocus={!e} error={error?.fields.customerName} />
-      <div className="flex gap-12">
-        <TextInput label="Phone" optional type="tel" value={v.customerPhone} onChange={(customerPhone) => up({ customerPhone })} className="grow" />
-        <TextInput label="PAN" optional value={v.customerPan} onChange={(customerPan) => up({ customerPan })} placeholder="For a company" className="grow" />
-      </div>
+      <TextInput label="Phone" optional type="tel" value={v.customerPhone} onChange={(customerPhone) => up({ customerPhone })} />
       <Field label="Type of event" error={error?.fields.eventType}>
         <Quick options={[...new Set([...TYPES, v.eventType])].filter(Boolean).map((t) => ({ label: t, run: () => up({ eventType: t }), on: v.eventType === t }))} />
       </Field>
@@ -81,10 +78,6 @@ export function EventForm({ preset }: { preset: Preset }) {
       ) : (
         <>
           <DateInput label="Event date" value={v.eventDate} onChange={(eventDate) => up({ eventDate })} max={null} quick="none" error={error?.fields.eventDate} />
-          <div className="flex gap-12">
-            <TextInput label="Hall" optional value={v.hall} onChange={(hall) => up({ hall })} className={css.hall} />
-            <TextInput label="Guests" optional value={v.guests} onChange={(g) => up({ guests: g.replace(/\D/g, "") })} className="grow" />
-          </div>
           <div className={css.amounts}>
             <Field label="Hall rent"><AmountInput words={false} ariaLabel="Hall rent" value={v.hall_} onChange={(x) => up({ hall_: x })} /></Field>
             <Field label="Catering"><AmountInput words={false} ariaLabel="Catering" value={v.catering} onChange={(x) => up({ catering: x })} /></Field>
@@ -102,7 +95,16 @@ export function EventForm({ preset }: { preset: Preset }) {
           </div>
         </>
       )}
-      <TextInput label="Notes" optional multiline value={v.notes} onChange={(notes) => up({ notes })} />
+      <MoreDetails open={!!v.customerPan || !!v.hall || Number(v.guests) > 0 || !!v.notes || !!error?.fields.customerPan} summary="PAN, hall, guests, notes">
+        <TextInput label="PAN" optional value={v.customerPan} onChange={(customerPan) => up({ customerPan })} placeholder="For a company" />
+        {!locked && (
+          <div className="flex gap-12">
+            <TextInput label="Hall" optional value={v.hall} onChange={(hall) => up({ hall })} className={css.hall} />
+            <TextInput label="Guests" optional value={v.guests} onChange={(g) => up({ guests: g.replace(/\D/g, "") })} className="grow" />
+          </div>
+        )}
+        <TextInput label="Notes" optional multiline value={v.notes} onChange={(notes) => up({ notes })} />
+      </MoreDetails>
     </Form>
   );
 }
@@ -121,11 +123,13 @@ export function CompleteForm({ preset }: { preset: Preset }) {
   const { post, saving, error } = usePost();
   const suggested = useOpenDate(e.event_date);
   const [picked, setDate] = useState<string | null>(null);
+  const [billBookNo, setBillBookNo] = useState("");
+  const { venue } = useVenue();
   const date = picked ?? suggested.date;
   const used = Math.min(e.advances, e.total);
   const [hall, catering, service] = split(e.taxable, [e.hall_amount, e.catering_amount, e.service_amount]);
   return (
-    <Form title="Mark as completed" subtitle={who(preset)} saving={saving} error={error} label={`Complete and record ${rs(e.taxable)} income`} submit={() => void post(`/events/${e.id}/complete`, { date }, `${e.customer_name}'s event is completed`, undefined, false)}>
+    <Form title="Mark as completed" subtitle={who(preset)} saving={saving} error={error} label={`Complete and record ${rs(e.taxable)} income`} submit={() => void post(`/events/${e.id}/complete`, { date, billBookNo }, `${e.customer_name}'s event is completed`, undefined, false)}>
       <Note>Do this once the event has happened. The whole amount becomes income now, whether or not everything is paid.</Note>
       {suggested.closed ? (
         <>
@@ -135,6 +139,7 @@ export function CompleteForm({ preset }: { preset: Preset }) {
       ) : (
         <div className="text-sm muted">Income will be dated {formatBS(date)}, the day of the event.</div>
       )}
+      {venue?.vat_registered && <TextInput label="VAT bill no." optional value={billBookNo} onChange={setBillBookNo} placeholder="4431" hint="The bill from your own bill book or billing software, for the VAT sales register. Leave empty to use the one on the latest receipt." error={error?.fields.billBookNo} />}
       <Preview
         lines={[{ account: sys.advances, debit: used }, { account: sys.receivable, debit: e.total - used }, { account: sys.income_hall, credit: hall }, { account: sys.income_catering, credit: catering }, { account: sys.income_service, credit: service }, { account: sys.vat_output, credit: e.vat_amount }]}
         note={e.total - used > 0 ? `${e.customer_name} will still owe ${rs(e.total - used)}.` : "Everything is already paid."}
@@ -240,6 +245,66 @@ export function RefundForm({ preset }: { preset: Preset }) {
 }
 
 export function CancelForm({ preset }: { preset: Preset }) {
+  const e = full(preset);
+  const { can } = useSession();
+  // with money held, the desk settles it in the same step: give back what the terms say, keep the rest
+  if (e.advances > 0 && can("refunds")) return <CancelSettle preset={preset} />;
+  return <CancelOnly preset={preset} />;
+}
+
+function CancelSettle({ preset }: { preset: Preset }) {
+  const e = full(preset);
+  const panel = usePanel();
+  const sys = useSystem();
+  const { today } = useSession();
+  const { save, saving, error } = useSave();
+  const [reason, setReason] = useState("");
+  const [refund, setRefund] = useState<number | null>(0);
+  const [from, setFrom] = useDefaultMoney("out");
+  const [keepRest, setKeepRest] = useState(true);
+  const [date, setDate] = useState(today);
+  const back = refund ?? 0;
+  const rest = e.advances - back;
+  const tooMuch = back > e.advances;
+  const half = Math.round(e.advances / 2 / 100) * 100;
+  return (
+    <Form
+      title="Cancel event"
+      subtitle={who(preset)}
+      saving={saving}
+      error={error}
+      danger
+      disabled={reason.trim().length < 4 || tooMuch || (back > 0 && !from)}
+      label={back > 0 ? `Cancel and refund ${rs(back)}` : "Cancel event"}
+      submit={async () => {
+        if (!(await save("POST", `/events/${e.id}/cancel-settle`, { reason, date, refund: back, accountId: back > 0 ? from : undefined, keepRest }))) return;
+        panel.done(back > 0 ? `Cancelled. ${rs(back)} refunded${rest > 0 && keepRest ? `, ${rs(rest)} kept` : ""}` : rest > 0 && keepRest ? `Cancelled. ${rs(rest)} kept as a cancellation fee` : "Event cancelled");
+      }}
+    >
+      <TextInput label="Why?" value={reason} onChange={setReason} autoFocus placeholder="Family changed the date" error={error?.fields.reason} />
+      <Field label="Give back to the family" htmlFor="refund" hint={`We hold ${rs(e.advances)}. Your booking terms decide how much comes back.`} error={tooMuch ? "That is more than we hold for this customer." : error?.fields.refund}>
+        <AmountInput id="refund" value={refund} onChange={setRefund} />
+        <Quick options={[{ label: "Nothing", run: () => setRefund(0), on: back === 0 }, { label: `Half, ${rs(half)}`, run: () => setRefund(half), on: back === half }, { label: `All, ${rs(e.advances)}`, run: () => setRefund(e.advances), on: back === e.advances }]} />
+      </Field>
+      {back > 0 && <MoneyPicker label="Pay back from" value={from} onChange={setFrom} needs={back} error={error?.fields.accountId} />}
+      {rest > 0 && !tooMuch && (
+        <Switchy on={keepRest} onChange={setKeepRest} label={`Keep the other ${rs(rest)} as a cancellation fee`} hint={keepRest ? "It becomes cancellation income on this date." : "It stays held for the family, for example if they move to another date."} />
+      )}
+      <DateInput label="Date" value={date} onChange={setDate} />
+      {!tooMuch && (back > 0 || (rest > 0 && keepRest)) ? (
+        <Preview
+          lines={[
+            { account: sys.advances, debit: back + (keepRest ? rest : 0) },
+            ...(back > 0 && from ? [{ account: from, credit: back }] : []),
+            ...(keepRest && rest > 0 ? [{ account: sys.cancellation, credit: rest }] : []),
+          ]}
+        />
+      ) : null}
+    </Form>
+  );
+}
+
+function CancelOnly({ preset }: { preset: Preset }) {
   const e = full(preset);
   const panel = usePanel();
   const { can } = useSession();

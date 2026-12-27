@@ -1,0 +1,36 @@
+/* Money and Accounts, laid out as in the Mandap demo: figures in cards, a segmented switch, then one table */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(172px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.stat { padding: 14px 16px; min-width: 0; }
+.stat dt { font-size: 13px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stat dd { margin: 4px 0 0; font-size: 19px; font-weight: 500; }
+.stat p { margin-top: 2px; font-size: 12px; color: var(--text-3); }
+
+.seg { display: inline-flex; max-width: 100%; gap: 2px; margin-bottom: 16px; padding: 2px; border-radius: var(--radius); background: var(--fill); overflow-x: auto; scrollbar-width: none; }
+.seg::-webkit-scrollbar { display: none; }
+.seg button { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 13px; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-selected="true"] { background: var(--surface); color: var(--text); font-weight: 500; box-shadow: var(--shadow-sm); }
+
+.tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.after { margin-top: 16px; }
+.before { margin-bottom: 16px; }
+.scroll { overflow-x: auto; }
+.struck { text-decoration: line-through; color: var(--text-4); }
+
+/* the journal: one rule above each entry, none between its own lines */
+table.journal { min-width: 720px; }
+table.journal td { padding-block: 6px; border-bottom: 0; }
+table.journal tr.first td { border-top: 1px solid var(--hair); padding-top: 10px; }
+table.journal tr.last td { padding-bottom: 10px; }
+table.journal .no { width: 104px; font-size: 13px; color: var(--text-3); white-space: nowrap; }
+table.journal .what { max-width: 340px; }
+table.journal button { all: unset; cursor: pointer; }
+table.journal button:hover { text-decoration: underline; text-underline-offset: 3px; }
+table.journal button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; border-radius: 4px; }
+
+@media (max-width: 599px) {
+  .stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .stat { padding: 12px; }
+  .stat dd { font-size: 16px; }
+  .seg button { height: 40px; }
+}

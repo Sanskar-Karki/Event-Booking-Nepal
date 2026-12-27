@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Fragment } from "react";
-import { ArrowDownUp, BookOpen, ChartNoAxesColumn, ChevronRight, CircleCheck, Download, HandCoins, Printer, ReceiptText, Scale, Stamp, WalletCards, type LucideIcon } from "lucide-react";
+import { ArrowDownUp, BookOpen, Banknote, ChartNoAxesColumn, ChevronRight, CircleCheck, Download, HandCoins, PartyPopper, Printer, ReceiptText, Scale, Stamp, WalletCards, type LucideIcon } from "lucide-react";
 import { AccountPicker, DateInput } from "@/components/fields";
 import { Day, Dot, EmptyState, Fact, Failed, Figure, Figures, Loading, Money, Note, PageTitle, Row, Section, Two } from "@/components/kit";
 import { RangePicker, useRange } from "@/components/range";
@@ -12,24 +12,39 @@ import { useAccounts, useSession, useVenue } from "@/components/session";
 import { DataTable } from "@/components/table";
 import { downloadCsv, type Cell } from "@/lib/csv";
 import { useGet } from "@/lib/api";
-import type { BalanceSheet, CashFlow, Ledger, Payables, ProfitLoss, Receivables, TrialBalance, Vat } from "@/lib/types";
+import type { BalanceSheet, CashFlow, EventProfit, Ledger, Payables, ProfitLoss, Receivables, Takings, TrialBalance, Vat } from "@/lib/types";
 import { CUSTOMER_LATE_DAYS, formatBS } from "@/shared/dates";
 import { amt, rs } from "@/shared/money";
 import { ENTRY_LABEL, type EntryType } from "@/shared/types";
 import { Button } from "@/ui/button";
+import { BOOKS } from "@/components/Shell";
+import type { Permission } from "@/shared/permissions";
 import { useParam } from "./events";
 import css from "./reports.module.css";
 
 // ---------- the list ----------
 
-const REPORTS: { href: string; icon: LucideIcon; title: string; answer: string; books?: boolean }[] = [
+type Item = { href: string; icon: LucideIcon; title: string; answer: string; perm?: Permission };
+// the everyday questions first; the accountant's books below, with the pages that are not in the menu
+const EVERYDAY: Item[] = [
   { href: "/reports/profit-loss", icon: ChartNoAxesColumn, title: "Profit and loss", answer: "Did we make money?" },
-  { href: "/reports/cash-flow", icon: ArrowDownUp, title: "Cash flow", answer: "Where did the cash come from and go?" },
-  { href: "/reports/balance-sheet", icon: Scale, title: "Balance sheet", answer: "What do we have and what do we owe?" },
+  { href: "/reports/event-profit", icon: PartyPopper, title: "Profit per event", answer: "What did each event really earn?" },
   { href: "/reports/receivables", icon: WalletCards, title: "Customers who owe", answer: "Who should we call?" },
+  { href: "/reports/takings", icon: Banknote, title: "Cash check by staff", answer: "Who took how much today, and does the drawer match?" },
   { href: "/reports/payables", icon: HandCoins, title: "Suppliers to pay", answer: "Whom do we owe, and since when?" },
   { href: "/reports/vat", icon: Stamp, title: "VAT", answer: "What goes on this month's VAT return?" },
-  { href: "/reports/ledger", icon: BookOpen, title: "Account ledger", answer: "Every movement in one account", books: true },
+];
+const ANSWER: Record<string, string> = {
+  "/transactions": "Everything recorded, newest first",
+  "/accounts": "Balances, and the boxes every rupee is sorted into",
+  "/months": "Check a finished month and lock it",
+  "/activity": "Who did what, and when",
+};
+const ACCOUNTANT: Item[] = [
+  ...BOOKS.map((b) => ({ href: b.href, icon: b.icon, title: b.label, answer: ANSWER[b.href] ?? "", perm: b.perm })),
+  { href: "/reports/cash-flow", icon: ArrowDownUp, title: "Cash flow", answer: "Where did the cash come from and go?" },
+  { href: "/reports/balance-sheet", icon: Scale, title: "Balance sheet", answer: "What do we have and what do we owe?" },
+  { href: "/reports/ledger", icon: BookOpen, title: "Account ledger", answer: "Every movement in one account", perm: "books.view" },
   { href: "/reports/trial-balance", icon: ReceiptText, title: "Trial balance", answer: "For the accountant and auditor" },
 ];
 export function ReportsView() {
@@ -37,13 +52,17 @@ export function ReportsView() {
   return (
     <>
       <PageTitle title="Reports" subtitle="Added up from the transactions each time you open one" />
-      <div className={`card card-clip ${css.index}`}>
-        {REPORTS.filter((r) => !r.books || can("books.view")).map((r) => (
-          <Row key={r.href} href={r.href}>
-            <r.icon size={18} strokeWidth={1.75} className="faint" />
-            <Two top={r.title} bottom={r.answer} />
-            <ChevronRight size={16} className="ghost" />
-          </Row>
+      <div className={`col gap-24 ${css.index}`}>
+        {([["Everyday", EVERYDAY], ["For your accountant", ACCOUNTANT]] as const).map(([title, items]) => (
+          <Section key={title} title={title}>
+            {items.filter((r) => !r.perm || can(r.perm)).map((r) => (
+              <Row key={r.href} href={r.href}>
+                <r.icon size={18} strokeWidth={1.75} className="faint" />
+                <Two top={r.title} bottom={r.answer} />
+                <ChevronRight size={16} className="ghost" />
+              </Row>
+            ))}
+          </Section>
         ))}
       </div>
     </>
@@ -348,9 +367,9 @@ export function VatView() {
   const minus = (k: string) => (k === "invoice" ? 1 : -1);
   const csv = () => {
     if (!d || !R) return;
-    downloadCsv(`VAT ${R.label}`, ["Book", "Date", "Number", "Name", "PAN", "Before VAT", "VAT"], [
-      ...d.sales.map((s): Cell[] => ["Sales", s.doc_date, s.number, s.buyer_name, s.buyer_pan, minus(s.kind) * s.taxable, minus(s.kind) * s.vat]),
-      ...d.purchases.map((p): Cell[] => ["Purchases", p.entry_date, p.reference || p.number, p.payee, p.pan, p.value, p.vat]),
+    downloadCsv(`VAT ${R.label}`, ["Book", "Date", "Number", "VAT bill no.", "Name", "PAN", "Before VAT", "VAT"], [
+      ...d.sales.map((s): Cell[] => ["Sales", s.doc_date, s.number, s.bill_book_no, s.buyer_name, s.buyer_pan, minus(s.kind) * s.taxable, minus(s.kind) * s.vat]),
+      ...d.purchases.map((p): Cell[] => ["Purchases", p.entry_date, p.number, p.reference, p.payee, p.pan, p.value, p.vat]),
     ]);
   };
   return (
@@ -371,7 +390,7 @@ export function VatView() {
           <Section title="Sales" count={d.sales.length}>
             <DataTable card={false} rows={d.sales} id={(s) => s.id} open={(s) => panel.entry(s.entry_id)}
               cols={[
-                { label: "Number", cell: (s) => s.number }, { label: "Date", cell: (s) => <Day date={s.doc_date} /> }, { label: "Customer", cell: (s) => s.buyer_name }, { label: "PAN", cell: (s) => s.buyer_pan || "–", wide: true },
+                { label: "Number", cell: (s) => s.number }, { label: "VAT bill no.", cell: (s) => s.bill_book_no || <span className="ghost">Not given</span> }, { label: "Date", cell: (s) => <Day date={s.doc_date} /> }, { label: "Customer", cell: (s) => s.buyer_name }, { label: "PAN", cell: (s) => s.buyer_pan || "–", wide: true },
                 { label: "Before VAT", right: true, cell: (s) => <Money plain value={minus(s.kind) * s.taxable} /> }, { label: "VAT", right: true, cell: (s) => <Money plain value={minus(s.kind) * s.vat} /> },
               ]}
               phone={(s) => <><Two top={s.buyer_name} bottom={<>{s.number} · <Day date={s.doc_date} /></>} /><Money value={minus(s.kind) * s.vat} className="text-sm" /></>} />
@@ -444,6 +463,85 @@ export function LedgerView() {
               phone={(x) => <><Two top={x.narration} bottom={<><Day date={x.entry_date} /> · {x.number}</>} /><div className="right text-sm"><Money value={x.debit - x.credit} sign /><div className="caption num">{amt(x.balance)}</div></div></>}
             />
           ) : <div className="card"><EmptyState flat icon={BookOpen} title="No movements in this period" /></div>}
+        </div>
+      )}
+    </Report>
+  );
+}
+
+// ---------- the desk ----------
+
+/** What each person took on one day, by account: count the cash drawer against the cash column */
+export function TakingsView() {
+  const { today } = useSession();
+  const [date, set] = useParam("date", today);
+  const q = useGet<Takings>(`/reports/takings?date=${date}`);
+  const d = q.data;
+  type R = Takings["staff"][number];
+  const inAccount = (id: number) => (d?.staff ?? []).reduce((a, s) => a + (s.byAccount[id] ?? 0), 0);
+  const csv = () =>
+    d && downloadCsv(`Cash check ${date}`, ["Staff", ...d.accounts.map((a) => a.name), "Total"], [...d.staff.map((s): Cell[] => [s.name, ...d.accounts.map((a) => s.byAccount[a.id] ?? 0), s.total]), ["Total", ...d.accounts.map((a) => inAccount(a.id)), d.total]]);
+  return (
+    <Report title="Cash check by staff" when={`On ${formatBS(date)}`} controls={<div className={css.asOf}><DateInput label="" value={date} onChange={set} /></div>} csv={csv}>
+      {!d ? <Wait q={q} /> : (
+        <div className={`col gap-16 ${css.w860} ${dim(q.isPlaceholderData)}`}>
+          <div className="card pad"><Figures>
+            <Figure label="Taken" value={rs(d.total)} note={`${d.receipts} ${d.receipts === 1 ? "receipt" : "receipts"}`} />
+            <Figure label="In cash" value={rs(d.cash)} note="Count the drawer against this" />
+            <Figure label="Into bank and wallets" value={rs(d.total - d.cash)} />
+          </Figures></div>
+          {d.staff.length ? (
+            <DataTable<R> rows={d.staff} id={(s) => s.name}
+              cols={[
+                { label: "Staff", cell: (s) => s.name },
+                ...d.accounts.map((a) => ({ label: a.name, right: true, cell: (s: R) => (s.byAccount[a.id] ? <Money plain value={s.byAccount[a.id]} /> : <span className="ghost">–</span>) })),
+                { label: "Total", right: true, cell: (s) => <Money value={s.total} /> },
+              ]}
+              foot={<tr className="is-total"><td>Total</td>{d.accounts.map((a) => <td key={a.id} className="is-right"><Money plain value={inAccount(a.id)} /></td>)}<td className="is-right"><Money value={d.total} /></td></tr>}
+              phone={(s) => <><Two top={s.name} bottom={`Cash ${rs(s.cash)}`} /><Money value={s.total} className="text-sm" /></>}
+            />
+          ) : <div className="card"><EmptyState flat icon={Banknote} title="Nothing taken on this day" /></div>}
+          <Note>Customer payments only, by the person who entered them. A receipt that was reversed is left out; refunds are not taken off.</Note>
+        </div>
+      )}
+    </Report>
+  );
+}
+
+/** Income before VAT for each completed event, less the bills and expenses entered for it */
+export function EventProfitView() {
+  const r = useRange();
+  const R = r.range;
+  const q = useGet<EventProfit>(R && `/reports/event-profit?from=${R.from}&to=${R.to}`);
+  const d = q.data;
+  type E = EventProfit["rows"][number];
+  const margin = (e: { income: number; profit: number }) => (e.income > 0 ? `${Math.round((e.profit / e.income) * 100)}%` : "–");
+  const csv = () =>
+    d && R && downloadCsv(`Profit per event ${R.label}`, ["Customer", "Event", "Booking", "Date", "Income before VAT", "Costs", "Profit"], d.rows.map((e): Cell[] => [e.customer_name, e.event_type, e.booking_ref, e.event_date, e.income, e.costs, e.profit]));
+  return (
+    <Report title="Profit per event" when={R?.label} controls={<RangePicker {...r} />} csv={csv}>
+      {!d || !R ? <Wait q={q} /> : (
+        <div className={`col gap-16 ${dim(q.isPlaceholderData)}`}>
+          <div className="card pad"><Figures>
+            <Figure label="Income before VAT" value={rs(d.income)} note={`${d.rows.length} completed ${d.rows.length === 1 ? "event" : "events"}`} />
+            <Figure label="Costs entered for them" value={rs(d.costs)} />
+            <Figure label={d.profit < 0 ? "Loss" : "Profit"} value={rs(Math.abs(d.profit))} note={d.income > 0 ? `${margin(d)} of income` : undefined} />
+          </Figures></div>
+          {d.rows.length ? (
+            <DataTable<E> rows={d.rows} id={(e) => e.id} href={(e) => `/events/${e.id}`}
+              cols={[
+                { label: "Event", cell: (e) => <Two top={e.customer_name} bottom={[e.event_type, e.hall, e.guests ? `${e.guests} guests` : ""].filter(Boolean).join(" · ")} /> },
+                { label: "Date", cell: (e) => <Day date={e.event_date} /> },
+                { label: "Income", right: true, cell: (e) => <Money plain value={e.income} /> },
+                { label: "Costs", right: true, cell: (e) => (e.costs ? <Money plain value={-e.costs} /> : <span className="ghost">None entered</span>) },
+                { label: "Profit", right: true, cell: (e) => <Money value={e.profit} strong /> },
+                { label: "Margin", right: true, wide: true, cell: (e) => <span className="num muted">{margin(e)}</span> },
+              ]}
+              foot={<tr className="is-total"><td>Total</td><td /><td className="is-right"><Money plain value={d.income} /></td><td className="is-right"><Money plain value={-d.costs} /></td><td className="is-right"><Money value={d.profit} strong /></td><td className="is-right is-wide"><span className="num muted">{margin(d)}</span></td></tr>}
+              phone={(e) => <><Two top={e.customer_name} bottom={<>{e.event_type} · <Day date={e.event_date} /></>} /><Money value={e.profit} className="text-sm" /></>}
+            />
+          ) : <div className="card"><EmptyState flat icon={PartyPopper} title="No completed events in this period" /></div>}
+          <Note>Costs come from the supplier bills and expenses entered “For an event”. {d.withCosts} of {d.rows.length} events have costs entered; the rest show all their income as profit.</Note>
         </div>
       )}
     </Report>

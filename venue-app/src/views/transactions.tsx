@@ -41,7 +41,7 @@ export function TransactionsView() {
   const rows = list.data?.pages.flatMap((p) => p.rows) ?? [];
   return (
     <>
-      <PageTitle title="Transactions" subtitle="Everything recorded. Nothing here can be edited or deleted, only reversed." action={<RangePicker range={range} set={set} months={months} />} />
+      <PageTitle back={{ href: "/reports", label: "Reports" }} title="Transactions" subtitle="Everything recorded. Nothing here can be edited or deleted, only reversed." action={<RangePicker range={range} set={set} months={months} />} />
       <div className={css.bar}>
         <Views label="Kind" value={kind} onChange={setKind} options={KINDS} />
         <SearchBox value={q} onChange={setQ} placeholder="Voucher, name or reference" />

@@ -27,6 +27,7 @@ export async function createBill(tx: Tx, ctx: Ctx, v: S.In<typeof S.bill>): Prom
   }
   const sup = await tx.maybe<{ name: string }>(sql`select name from suppliers where tenant_id = ${ctx.tenantId} and id = ${supplierId}`);
   if (!sup) throw notFound("This supplier");
+  if (v.eventId && !(await tx.maybe(sql`select 1 from events where tenant_id = ${ctx.tenantId} and id = ${v.eventId}`))) throw notFound("This event");
   const policy = await tenantPolicy(tx, ctx);
   const acc = await systemAccounts(tx, ctx);
 
@@ -43,8 +44,8 @@ export async function createBill(tx: Tx, ctx: Ctx, v: S.In<typeof S.bill>): Prom
   const vat = lines.reduce((a, l) => a + l.vat, 0);
 
   const b = await tx.one<{ id: number }>(sql`
-    insert into bills (tenant_id, supplier_id, bill_no, bill_date, due_date, net, vat, notes, is_opening, created_by)
-    values (${ctx.tenantId}, ${supplierId}, ${v.billNo}, ${v.billDate}, ${v.dueDate}, ${net}, ${vat}, ${v.notes}, ${v.opening}, ${ctx.userName}) returning id`);
+    insert into bills (tenant_id, supplier_id, bill_no, bill_date, due_date, net, vat, notes, is_opening, created_by, event_id)
+    values (${ctx.tenantId}, ${supplierId}, ${v.billNo}, ${v.billDate}, ${v.dueDate}, ${net}, ${vat}, ${v.notes}, ${v.opening}, ${ctx.userName}, ${v.eventId ?? null}) returning id`);
   for (const [i, l] of lines.entries())
     await tx.run(sql`insert into bill_lines (tenant_id, bill_id, line_no, account_id, description, qty, unit, net, vat_rate_bp, vat)
       values (${ctx.tenantId}, ${b.id}, ${i + 1}, ${l.accountId}, ${l.description}, ${l.qty ?? null}, ${l.unit}, ${l.net}, ${l.rate}, ${l.vat})`);
@@ -60,7 +61,7 @@ export async function createBill(tx: Tx, ctx: Ctx, v: S.In<typeof S.bill>): Prom
     sourceKey: v.sourceKey,
     narration: `${v.opening ? "Unpaid bill brought forward" : "Bill"} from ${sup.name} – ${v.lines.map((l) => l.description).join(", ")}`.slice(0, 480),
     lines: [
-      ...lines.map((l): LineIn => ({ account: v.opening ? acc.capital : l.post, debit: l.net, memo: l.description })),
+      ...lines.map((l): LineIn => ({ account: v.opening ? acc.capital : l.post, debit: l.net, memo: l.description, eventId: v.opening ? null : (v.eventId ?? null) })),
       { account: acc.vat_input, debit: vat },
       { account: acc.payable, credit: net + vat, billId: b.id },
     ],

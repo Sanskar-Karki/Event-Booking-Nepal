@@ -33,7 +33,7 @@ export function MonthsView() {
   const chosen = data.find((p) => p.id === pick) ?? next ?? data[0];
   return (
     <>
-      <PageTitle title="Close month" subtitle="After a month is closed, nothing in it can change. Reports you printed stay true." />
+      <PageTitle back={{ href: "/reports", label: "Reports" }} title="Close month" subtitle="After a month is closed, nothing in it can change. Reports you printed stay true." />
       <div className={css.months}>
         <div className={`card card-clip ${css.list}`}>
           {data.map((p) => (
@@ -139,7 +139,7 @@ export function AccountsView() {
   const edit = can("accounts.setup");
   return (
     <>
-      <PageTitle title="Accounts" subtitle="The boxes every rupee is sorted into" action={edit && <><Button onClick={() => panel.record("opening")}>Opening balances</Button><Button icon={<Plus size={16} />} onClick={() => panel.record("account")}>New account</Button></>} />
+      <PageTitle back={{ href: "/reports", label: "Reports" }} title="Accounts" subtitle="The boxes every rupee is sorted into" action={edit && <><Button onClick={() => panel.record("opening")}>Opening balances</Button><Button icon={<Plus size={16} />} onClick={() => panel.record("account")}>New account</Button></>} />
       <div className={css.bar}>
         <Views label="Kind" value={tab} onChange={setTab} options={[{ value: "all", label: "All" }, { value: "Asset", label: "Have" }, { value: "Liability", label: "Owe" }, { value: "Income", label: "Earn" }, { value: "Expense", label: "Spend" }, ...(off ? [{ value: "off", label: "Not in use", count: off }] : [])]} />
         <SearchBox value={q} onChange={setQ} placeholder="Name or code" />
@@ -177,7 +177,7 @@ export function ActivityView() {
   const day = (a: Act) => formatBS(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu" }).format(new Date(a.at)));
   return (
     <>
-      <PageTitle title="Activity" subtitle="Who did what, and when. This list cannot be edited by anyone." action={<SearchBox value={q} onChange={setQ} placeholder="Person or action" />} />
+      <PageTitle back={{ href: "/reports", label: "Reports" }} title="Activity" subtitle="Who did what, and when. This list cannot be edited by anyone." action={<SearchBox value={q} onChange={setQ} placeholder="Person or action" />} />
       {list.error && !list.data ? <Failed error={list.error} retry={() => void list.refetch()} /> : !list.data ? <Loading rows={9} /> : !rows.length ? <div className="card"><EmptyState flat icon={Activity} title={slow ? `Nothing found for “${slow}”` : "Nothing yet"} /></div> : (
         <div className={`card card-clip ${css.feed}`}>
           {rows.map((a, i) => {

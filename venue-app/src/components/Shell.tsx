@@ -2,18 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { Activity, ArrowLeftRight, BanknoteArrowDown, BanknoteArrowUp, BookOpen, CalendarCheck2, ChartNoAxesColumn, Check, ChevronsUpDown, CircleEllipsis, Coins, FilePlus2, HandCoins, House, KeyRound, LockKeyhole, LogOut, Moon, NotebookPen, PartyPopper, Plus, ReceiptText, ScrollText, Search, Settings, Stamp, Sun, type LucideIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Activity, ArrowLeftRight, BanknoteArrowDown, BanknoteArrowUp, BookOpen, CalendarCheck2, ChartNoAxesColumn, Check, ChevronsUpDown, CircleEllipsis, Coins, FilePlus2, HandCoins, House, KeyRound, LockKeyhole, ListTree, LogOut, Moon, NotebookPen, PartyPopper, ScrollText, Search, Settings, Stamp, Sun, Truck, type LucideIcon, Wallet } from "lucide-react";
 import { Mark } from "@/app/login/form";
 import { api, useGet } from "@/lib/api";
 import type { Me, Overview } from "@/lib/types";
 import type { Permission } from "@/shared/permissions";
-import { Button, IconButton } from "@/ui/button";
-import { Dialog, Menu, MenuItem, Popover, useDesktop } from "@/ui/overlay";
+import { IconButton } from "@/ui/button";
+import { Dialog, Menu, MenuItem, useDesktop } from "@/ui/overlay";
 import { CommandBar } from "./CommandBar";
 import { EmptyState, InitialsAvatar, Kbd } from "./kit";
 import { PasswordDialog } from "./PasswordDialog";
-import { PanelProvider, usePanel, type Flow } from "./record/panel";
+import { PanelProvider, type Flow } from "./record/panel";
 import { SessionProvider, useSession } from "./session";
 
 export interface NavItem {
@@ -22,19 +22,24 @@ export interface NavItem {
   icon: LucideIcon;
   perm: Permission;
 }
+// The places of the Mandap demo: Money is what is owed and received, Bookings is the events, Accounts is the ledger.
 export const MAIN: NavItem[] = [
   { href: "/", label: "Home", icon: House, perm: "events.view" },
-  { href: "/events", label: "Events", icon: PartyPopper, perm: "events.view" },
-  { href: "/bills", label: "Bills", icon: ReceiptText, perm: "books.view" },
-  { href: "/transactions", label: "Transactions", icon: ScrollText, perm: "books.view" },
+  { href: "/money", label: "Money", icon: Wallet, perm: "events.view" },
+  { href: "/bills", label: "Suppliers", icon: Truck, perm: "books.view" },
+  { href: "/books", label: "Accounts", icon: BookOpen, perm: "books.view" },
+  { href: "/events", label: "Bookings", icon: PartyPopper, perm: "events.view" },
   { href: "/reports", label: "Reports", icon: ChartNoAxesColumn, perm: "reports.view" },
-];
-export const SETUP: NavItem[] = [
-  { href: "/months", label: "Close month", icon: CalendarCheck2, perm: "month.close" },
-  { href: "/accounts", label: "Accounts", icon: BookOpen, perm: "books.view" },
-  { href: "/activity", label: "Activity", icon: Activity, perm: "audit.view" },
   { href: "/settings", label: "Settings", icon: Settings, perm: "settings.manage" },
 ];
+/** For the accountant: not in the menu, but listed on Reports and found by search */
+export const BOOKS: NavItem[] = [
+  { href: "/transactions", label: "Transactions", icon: ScrollText, perm: "books.view" },
+  { href: "/accounts", label: "Account list", icon: ListTree, perm: "books.view" },
+  { href: "/months", label: "Close month", icon: CalendarCheck2, perm: "month.close" },
+  { href: "/activity", label: "Activity", icon: Activity, perm: "audit.view" },
+];
+/** Everything that can be entered. Each one is a button on the page it belongs to; search finds them all. */
 export const RECORD: { flow: Flow; label: string; hint: string; icon: LucideIcon; perm: Permission; key: string }[] = [
   { flow: "collect", label: "Customer payment", hint: "Advance or final payment", icon: BanknoteArrowDown, perm: "money.collect", key: "P" },
   { flow: "expense", label: "Expense", hint: "Paid on the spot", icon: BanknoteArrowUp, perm: "books.post", key: "E" },
@@ -56,7 +61,9 @@ export function Shell({ me, children }: { me: Me; children: React.ReactNode }) {
   );
 }
 
-const active = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`)) || (href === "/bills" && path.startsWith("/suppliers"));
+const under = (path: string, href: string) => path === href || path.startsWith(`${href}/`);
+const active = (path: string, href: string) =>
+  (href === "/" ? path === "/" : under(path, href)) || (href === "/bills" && path.startsWith("/suppliers")) || (href === "/reports" && BOOKS.some((b) => under(path, b.href)));
 const shortName = (n: string) => n.replace(/ (&|and) Party Palace| Party Venue/i, "");
 
 /** Typing in a box must never trigger a shortcut */
@@ -82,29 +89,20 @@ function useTheme(): [string, () => void] {
 function Inner({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const { user, venue, venues, can, tenantId } = useSession();
-  const panel = usePanel();
   const desktop = useDesktop();
-  const [menu, setMenu] = useState<HTMLElement | null>(null);
-  const [sheet, setSheet] = useState<"record" | "more" | null>(null);
+  const [sheet, setSheet] = useState(false);
   const [venueEl, setVenueEl] = useState<HTMLElement | null>(null);
   const [userEl, setUserEl] = useState<HTMLElement | null>(null);
   const [search, setSearch] = useState(false);
   const [password, setPassword] = useState(false);
   const [theme, toggleTheme] = useTheme();
-  const button = useRef<HTMLButtonElement>(null);
   const home = useGet<Overview>(can("events.view") ? "/overview" : null).data;
-  const flows = RECORD.filter((r) => can(r.perm));
   const counts: Record<string, { n: number; late?: boolean }> = {
+    "/money": { n: home?.receivable.count ?? 0 },
     "/events": { n: can("events.manage") ? (home?.waiting.length ?? 0) : 0 },
     "/bills": { n: home?.bills?.overdue_count ?? 0, late: true },
-    "/months": { n: home?.toClose?.length ?? 0 },
   };
 
-  const start = (flow: Flow) => {
-    setMenu(null);
-    setSheet(null);
-    panel.record(flow);
-  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -116,21 +114,17 @@ function Inner({ children }: { children: React.ReactNode }) {
       if (e.key === "/") {
         e.preventDefault();
         setSearch(true);
-      } else if (e.key.toLowerCase() === "n" && flows.length) {
-        e.preventDefault();
-        if (flows.length === 1) panel.record(flows[0].flow);
-        else if (button.current) setMenu(button.current);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [flows, panel]);
+  }, []);
 
   const item = (n: NavItem, close = false) => {
     const on = active(path, n.href);
     const c = counts[n.href];
     return (
-      <Link key={n.href} href={n.href} onClick={close ? () => setSheet(null) : undefined} aria-current={on ? "page" : undefined} className="nav-item">
+      <Link key={n.href} href={n.href} onClick={close ? () => setSheet(false) : undefined} aria-current={on ? "page" : undefined} className="nav-item">
         <n.icon size={17} strokeWidth={1.75} />
         <span className="grow">{n.label}</span>
         {!!c?.n && <span className={`nav-count num${c.late ? " late" : ""}`}>{c.n}</span>}
@@ -138,10 +132,9 @@ function Inner({ children }: { children: React.ReactNode }) {
     );
   };
   const main = MAIN.filter((n) => can(n.perm));
-  const setup = SETUP.filter((n) => can(n.perm));
 
   // the server refuses the data as well; this only says so plainly when someone opens a saved link
-  const here = [...MAIN, ...SETUP].find((n) => active(path, n.href));
+  const here = BOOKS.find((n) => under(path, n.href)) ?? MAIN.find((n) => active(path, n.href));
   const allowed = !here || can(here.perm);
 
   const venueButton = (
@@ -154,46 +147,10 @@ function Inner({ children }: { children: React.ReactNode }) {
       {venues.length > 1 && <ChevronsUpDown size={14} className="faint" />}
     </button>
   );
-  const recordList = (big: boolean) => (
-    <div
-      role="menu"
-      aria-label="Record"
-      className="col gap-2"
-      onKeyDown={(e) => {
-        const f = flows.find((x) => x.key.toLowerCase() === e.key.toLowerCase());
-        if (f && !e.metaKey && !e.ctrlKey) {
-          e.preventDefault();
-          start(f.flow);
-        }
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          const list = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")];
-          list[(list.indexOf(document.activeElement as HTMLElement) + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length]?.focus();
-        }
-      }}
-    >
-      {flows.map((f, i) => (
-        <button key={f.flow} type="button" role="menuitem" autoFocus={i === 0} data-autofocus={i === 0 || undefined} onClick={() => start(f.flow)} className={`menu-item record-item${big ? " is-big" : ""}`}>
-          <f.icon size={18} strokeWidth={1.75} />
-          <span className="grow">
-            <span className="record-label">{f.label}</span>
-            <span className="caption">{f.hint}</span>
-          </span>
-          {!big && <Kbd>{f.key}</Kbd>}
-        </button>
-      ))}
-    </div>
-  );
-
   return (
     <div className="shell">
       <aside className="side no-print">
         {venueButton}
-        {flows.length > 0 && (
-          <Button ref={button} variant="primary" start className="side-record" onClick={(e) => (flows.length === 1 ? start(flows[0].flow) : setMenu(e.currentTarget))} icon={<Plus size={16} />} aria-haspopup="menu" end={<Kbd>N</Kbd>}>
-            {flows.length === 1 ? "Take payment" : "Record"}
-          </Button>
-        )}
         {main.length > 0 && (
           <button type="button" className="side-search" onClick={() => setSearch(true)}>
             <Search size={15} />
@@ -203,8 +160,6 @@ function Inner({ children }: { children: React.ReactNode }) {
         )}
         <nav aria-label="Main" className="side-nav">
           {main.map((n) => item(n))}
-          {setup.length > 0 && <div className="side-label">Books</div>}
-          {setup.map((n) => item(n))}
         </nav>
         <button type="button" className="who" onClick={(e) => setUserEl(e.currentTarget)}>
           <InitialsAvatar name={user.name} size={28} />
@@ -240,30 +195,19 @@ function Inner({ children }: { children: React.ReactNode }) {
       </div>
 
       <nav aria-label="Main" className="tabbar no-print">
-        {main.slice(0, 2).map((n) => <Tab key={n.href} n={n} on={active(path, n.href)} />)}
-        {flows.length > 0 && (
-          <button type="button" aria-label="Record" className="tab" onClick={() => (flows.length === 1 ? start(flows[0].flow) : setSheet("record"))}>
-            <span className="tab-plus">
-              <Plus size={24} />
-            </span>
-          </button>
-        )}
-        {main.slice(2, 3).map((n) => <Tab key={n.href} n={n} on={active(path, n.href)} />)}
-        {main.length > 3 && (
-          <button type="button" className="tab" onClick={() => setSheet("more")}>
+        {main.slice(0, main.length > 5 ? 4 : 5).map((n) => <Tab key={n.href} n={n} on={active(path, n.href)} />)}
+        {main.length > 5 && (
+          <button type="button" className="tab" onClick={() => setSheet(true)}>
             <CircleEllipsis size={21} strokeWidth={1.75} />
             More
           </button>
         )}
       </nav>
-      <Dialog open={!desktop && !!sheet} onClose={() => setSheet(null)} className="bottom-sheet" label={sheet === "record" ? "Record" : "More"}>
+      <Dialog open={!desktop && sheet} onClose={() => setSheet(false)} className="bottom-sheet" label="More">
         <div className="handle" />
-        {sheet === "record" ? recordList(true) : <div className="col gap-2">{[...main.slice(3), ...setup].map((n) => item(n, true))}</div>}
+        <div className="col gap-2">{main.slice(4).map((n) => item(n, true))}</div>
       </Dialog>
 
-      <Popover anchor={menu} open={!!menu} onClose={() => setMenu(null)} place="right-end" className="menu record-menu">
-        {recordList(false)}
-      </Popover>
       <Menu anchor={venueEl} open={!!venueEl} onClose={() => setVenueEl(null)} label="Venues" className="venue-menu">
         {venues.map((v) => (
           <MenuItem key={v.id} checked={v.id === tenantId} onClick={() => (v.id === tenantId ? setVenueEl(null) : void api("/session/switch-venue", { method: "POST", body: { tenantId: v.id } }).then(() => window.location.assign("/")))}>

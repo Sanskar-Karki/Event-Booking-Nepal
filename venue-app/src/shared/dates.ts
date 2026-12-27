@@ -22,8 +22,8 @@ export function addDays(iso: string, n: number): string {
 export const daysText = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
 /** "today", "yesterday", "5 days ago" */
 export const ago = (n: number) => (n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`);
-/** An event is settled soon after it happens. Past this many days, what is left counts as late. */
-export const CUSTOMER_LATE_DAYS = 30;
+/** Past this many days after the event, what is left counts as late. As in the Mandap demo: from the day after. */
+export const CUSTOMER_LATE_DAYS = 0;
 export const daysBetween = (a: string, b: string) => Math.round((Date.UTC(...ymd(b)) - Date.UTC(...ymd(a))) / 864e5);
 const ymd = (iso: string): [number, number, number] => {
   const [y, m, d] = iso.split("-").map(Number);

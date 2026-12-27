@@ -48,12 +48,11 @@ export function useParam(name: string, fallback: string): [string, (v: string) =
   ];
 }
 
+// Bookings: what is coming first. Completed and cancelled events are under All. Who owes is on Money.
 const VIEWS: { value: EventView; label: string }[] = [
   { value: "upcoming", label: "Coming up" },
   { value: "waiting", label: "To complete" },
   { value: "owing", label: "Still owe" },
-  { value: "completed", label: "Completed" },
-  { value: "cancelled", label: "Cancelled" },
   { value: "all", label: "All" },
 ];
 const left = (e: EventRow) => (e.status === "completed" ? e.receivable : e.status === "cancelled" ? 0 : Math.max(0, e.total - e.advances));
@@ -71,9 +70,9 @@ export function EventsView() {
   const state = (e: EventRow) => eventState(e, today);
   return (
     <>
-      <PageTitle title="Events" subtitle="What each customer agreed, paid and still owes" action={can("events.manage") && <Button icon={<Plus size={16} />} onClick={() => panel.record("event")}>New event</Button>} />
+      <PageTitle title="Bookings" subtitle="What each family agreed, paid and still owes" action={can("events.manage") && <Button icon={<Plus size={16} />} onClick={() => panel.record("event")}>New event</Button>} />
       <div className={css.bar}>
-        <Views label="Which events" value={slow ? "all" : (view as EventView)} onChange={(v) => (setQ(""), setView(v))} options={VIEWS.map((v) => ({ ...v, count: v.value === "waiting" || v.value === "owing" || v.value === "upcoming" ? counts?.[v.value] : undefined }))} />
+        <Views label="Which events" value={slow ? "all" : (view as EventView)} onChange={(v) => (setQ(""), setView(v))} options={VIEWS.filter((v) => v.value !== "waiting" || view === "waiting" || (can("events.manage") && !!counts?.waiting)).map((v) => ({ ...v, count: v.value === "waiting" || v.value === "owing" || v.value === "upcoming" ? counts?.[v.value] : undefined }))} />
         <SearchBox value={q} onChange={setQ} placeholder="Name, phone or booking" />
       </div>
       {list.error && !list.data ? (
@@ -82,7 +81,7 @@ export function EventsView() {
         <Loading rows={8} />
       ) : !rows.length ? (
         <div className="card">
-          <EmptyState flat icon={PartyPopper} title={slow ? `Nothing found for “${slow}”` : { waiting: "Every past event is completed", owing: "Nobody owes you money" }[view] ?? "No events here"} action={!slow && view === "upcoming" && can("events.manage") ? <Button icon={<Plus size={16} />} onClick={() => panel.record("event")}>New event</Button> : undefined} />
+          <EmptyState flat icon={PartyPopper} title={slow ? `Nothing found for “${slow}”` : { waiting: "Every past event is completed", owing: "Nobody owes you money" }[view] ?? "No events here"} hint={!slow && view === "owing" ? "Events that are still to come are under Coming up." : undefined} action={!slow && view === "owing" ? <Button onClick={() => setView("upcoming")}>See coming up</Button> : !slow && view === "upcoming" && can("events.manage") ? <Button icon={<Plus size={16} />} onClick={() => panel.record("event")}>New event</Button> : undefined} />
         </div>
       ) : (
         <DataTable<EventRow>
@@ -161,7 +160,7 @@ export function EventDetailView({ id }: { id: string }) {
   return (
     <>
       <PageTitle
-        back={{ href: "/events", label: "Events" }}
+        back={{ href: "/events", label: "Bookings" }}
         title={e.customer_name}
         adornment={<Dot {...state} />}
         subtitle={<>{e.event_type} · <Day date={e.event_date} long ad /> · <span className="nowrap">{e.booking_ref}</span></>}
@@ -205,7 +204,7 @@ export function EventDetailView({ id }: { id: string }) {
           </Section>
         </div>
         <div className="col gap-16">
-          <Section title="Price" action={invoice && <Link href={`/print/${invoice.entry_id}`} target="_blank" className="btn btn-ghost btn-sm"><Printer size={14} />Print bill</Link>}>
+          <Section title="Price" action={invoice && <Link href={`/print/${invoice.entry_id}`} target="_blank" className="btn btn-ghost btn-sm"><Printer size={14} />Print statement</Link>}>
             <div className={css.body}>
               {([["Hall rent", e.hall_amount], ["Catering", e.catering_amount], ["Other services", e.service_amount]] as const).filter(([, v]) => v > 0).map(([l, v]) => <Fact key={l} label={l}>{rs(v)}</Fact>)}
               {e.discount > 0 && <Fact label="Discount">−{rs(e.discount)}</Fact>}
@@ -229,7 +228,7 @@ export function EventDetailView({ id }: { id: string }) {
               {documents.map((d) => (
                 <Row key={d.id} onClick={() => panel.entry(d.entry_id)}>
                   <FileText size={17} className="faint" />
-                  <Two top={d.number} bottom={<>{d.kind === "invoice" ? "Bill" : "Credit note"} · <Day date={d.doc_date} />{d.reason && ` · ${d.reason}`}</>} />
+                  <Two top={d.number} bottom={<>{d.kind === "invoice" ? "Statement" : "Credit note"} · <Day date={d.doc_date} />{d.reason && ` · ${d.reason}`}</>} />
                   <Money value={d.kind === "invoice" ? d.total : -d.total} className="text-sm" />
                 </Row>
               ))}

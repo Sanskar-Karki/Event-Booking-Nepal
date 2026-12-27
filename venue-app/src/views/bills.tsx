@@ -25,13 +25,14 @@ export function BillsView() {
   return (
     <>
       <PageTitle
-        title="Bills"
-        subtitle="What you bought and what you owe suppliers"
+        title="Suppliers"
+        subtitle="What you bought, what you paid and what you still owe"
         action={
           can("books.post") && (
             <>
-              <Button onClick={() => panel.record("pay")}>Pay a supplier</Button>
+              <Button onClick={() => panel.record("expense")}>Expense paid now</Button>
               <Button icon={<Plus size={16} />} onClick={() => panel.record(supplierTab ? "supplier" : "bill")}>{supplierTab ? "New supplier" : "New bill"}</Button>
+              <Button variant="primary" onClick={() => panel.record("pay")}>Pay a supplier</Button>
             </>
           )
         }

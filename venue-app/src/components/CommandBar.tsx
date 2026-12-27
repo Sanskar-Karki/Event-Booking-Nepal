@@ -12,7 +12,7 @@ import { useSlow } from "./fields";
 import { Kbd } from "./kit";
 import { usePanel } from "./record/panel";
 import { useSession } from "./session";
-import { MAIN, RECORD, SETUP } from "./Shell";
+import { BOOKS, MAIN, RECORD } from "./Shell";
 
 interface Hit {
   key: string;
@@ -56,7 +56,7 @@ function Body({ onClose }: { onClose: () => void }) {
         ]
       : []),
     ...RECORD.filter((r) => can(r.perm) && match(r.label, r.hint)).map((r): Hit => ({ key: r.flow, group: "Record", icon: r.icon, title: r.label, detail: r.hint, run: () => (onClose(), panel.record(r.flow)) })),
-    ...[...MAIN, ...SETUP].filter((n) => can(n.perm) && match(n.label)).map((n): Hit => ({ key: n.href, group: "Go to", icon: n.icon, title: n.label, run: go(n.href) })),
+    ...[...MAIN, ...BOOKS].filter((n) => can(n.perm) && match(n.label)).map((n): Hit => ({ key: n.href, group: "Go to", icon: n.icon, title: n.label, run: go(n.href) })),
   ];
   const sel = Math.min(at, hits.length - 1);
   useEffect(() => {

@@ -2,8 +2,7 @@
 
 /* the list of reports */
 .index { max-width: 760px; }
-.index > :first-child { border-top: 0; }
-.index > a { padding-block: 11px; }
+.index a { padding-block: 11px; }
 
 /* the frame around each report */
 button.print { padding-inline: 10px; }
