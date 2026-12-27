@@ -1,6 +1,6 @@
 /*
  * Design tokens for the venue app. Cream (hue 43 on the colour wheel) with the blue straight opposite it (hue 223).
- * The public site (Landing Page/app/globals.css) keeps its own colours.
+ * The public site (landing-page/app/globals.css) keeps its own colours.
  *
  * Rules on top of the palette:
  * - The chrome is cream and warm grey. The blue accent is for the main action only.
