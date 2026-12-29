@@ -1,0 +1,62 @@
+/* Fields that drop down, the Nepali month, the stepper and the chips: what the guest side is worked with. */
+
+/* ---------- a field that opens something ---------- */
+.dd { position: relative; min-width: 0; }
+.trigger { display: flex; align-items: center; gap: 12px; width: 100%; height: 56px; padding: 0 16px; border: 0; border-radius: 10px; background: transparent; text-align: left; cursor: pointer; transition: background-color 150ms var(--ease); }
+.trigger > svg { flex: none; color: var(--text-3); }
+.trigger:focus-visible { outline-offset: -2px; border-radius: 10px; }
+.trigger[aria-expanded="true"] { background: var(--card); }
+.trigger-text { flex: 1; min-width: 0; line-height: 20px; }
+.trigger-caption, .trigger-value { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trigger-caption { font-size: 13px; color: var(--text-3); }
+.trigger-value { font-weight: 500; }
+.trigger-value.is-empty { font-weight: 400; color: var(--text-2); }
+.trigger-arrow { transition: transform 200ms var(--ease); }
+.trigger[aria-expanded="true"] .trigger-arrow { transform: rotate(180deg); }
+@media (hover: hover) { .trigger:hover { background: var(--subtle); } .trigger[aria-expanded="true"]:hover { background: var(--card); } }
+
+.pop { position: absolute; z-index: 25; top: calc(100% + 8px); left: 0; min-width: 100%; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); scroll-margin: 16px; animation: drop 160ms var(--ease); }
+.pop-list { min-width: max(100%, 220px); max-height: 340px; padding: 4px; overflow-y: auto; }
+.pop-list:focus-visible { outline: none; }
+.pop-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 12px; border-radius: 8px; cursor: pointer; }
+.pop-list li.is-active { background: var(--card); }
+.pop-list li[aria-selected="true"] { font-weight: 500; }
+.pop-list li svg { flex: none; color: var(--accent-ink); }
+.pop-date { width: 352px; padding: 12px; }
+.pop-guests { width: 296px; padding: 16px; display: grid; gap: 16px; }
+.pop-guests .chips { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pop > .btn { width: 100%; }
+.pop-date > .btn { margin-top: 12px; }
+
+/* ---------- one Nepali month ---------- */
+.month-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.month-head .icon-btn { border-color: transparent; background: transparent; }
+.month-name { font-weight: 500; line-height: 20px; text-align: center; }
+.month-name small { display: block; font-size: 13px; font-weight: 400; color: var(--text-3); }
+/* always as tall as six weeks, which five weeks share out among them: the page does not jump from month to month */
+.month-days { --day: 40px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: 28px; grid-auto-rows: minmax(0, 1fr); gap: 4px 2px; height: calc(28px + 6 * (var(--day) + 4px)); }
+@media (pointer: coarse) { .month-days { --day: 44px; } }
+@media (max-width: 379px) { .month-days { column-gap: 0; } .day-num { gap: 2px; } .pop-date { padding: 8px; } }
+.month-dow { align-self: center; text-align: center; font-size: 13px; color: var(--text-3); }
+.day { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; transition: background-color 120ms var(--ease); }
+.day-num { display: flex; align-items: baseline; justify-content: center; gap: 4px; line-height: 16px; white-space: nowrap; }
+.day-num small { font-size: 11px; color: var(--text-3); }
+.day:disabled { color: var(--text-3); opacity: 0.5; cursor: default; }
+.day:focus-visible { outline-offset: -2px; border-radius: 8px; }
+.day[aria-current="date"] .day-num > span { text-decoration: underline; text-decoration-thickness: 2px; text-decoration-color: var(--accent-deep); text-underline-offset: 4px; }
+.day[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.day[aria-pressed="true"] small { color: inherit; }
+@media (hover: hover) { .day:not(:disabled):hover { background: var(--card); } .day[aria-pressed="true"]:hover { background: var(--accent-hover); } }
+
+/* ---------- a number with fewer and more ---------- */
+.stepper { display: flex; align-items: center; gap: 8px; }
+.stepper input { flex: 1; min-width: 0; width: 72px; height: 44px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); color: var(--text); font-size: 16px; font-weight: 500; text-align: center; transition: border-color 150ms var(--ease); }
+.stepper input::placeholder { color: var(--text-3); font-weight: 400; opacity: 1; }
+.stepper input:focus-visible { outline-offset: -1px; border-radius: 10px; }
+
+/* ---------- chips ---------- */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 40px; padding: 0 16px; border: 1px solid var(--line-2); border-radius: 8px; background: transparent; color: var(--text-2); font-size: 14px; white-space: nowrap; cursor: pointer; transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease); }
+.chip[aria-pressed="true"] { border-color: var(--text); background: var(--text); color: var(--bg); }
+@media (hover: hover) { .chip:hover { border-color: var(--text-3); color: var(--text); } .chip[aria-pressed="true"]:hover { border-color: var(--text); color: var(--bg); } }
+@media (pointer: coarse) { .chip { height: 44px; } }

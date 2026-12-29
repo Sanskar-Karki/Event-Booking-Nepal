@@ -2,60 +2,54 @@
 
 import { useEffect, useRef, useState } from "react";
 
-export type Step = { kicker: string; title: string; text: string; visual: React.ReactNode };
+export type Step = { title: string; text: string; shot: React.ReactNode; paper?: React.ReactNode };
 
+/**
+ * One event, step by step. On a wide screen the phone stays in place and changes with the step that is in the
+ * middle of the screen. On a small one the steps are cards to swipe, each with its own picture.
+ */
 export default function Story({ steps }: { steps: Step[] }) {
   const [active, setActive] = useState(0);
-  const refs = useRef<(HTMLLIElement | null)[]>([]);
   const list = useRef<HTMLOListElement>(null);
 
   useEffect(() => {
-    // The active step is the one whose text sits closest to the middle of the screen.
-    // The progress line shows how far the reader is through the list.
-    const onScroll = () => {
-      const el = list.current;
-      if (!el) return;
-      const mid = window.innerHeight / 2;
-      let best = 0, bestD = Infinity;
-      refs.current.forEach((li, i) => {
-        const t = li?.querySelector(".story-title");
-        if (!t) return;
-        const r = t.getBoundingClientRect();
-        const d = Math.abs(r.top + r.height / 2 - mid);
-        if (d < bestD) { bestD = d; best = i; }
-      });
-      setActive(best);
-      const r = el.getBoundingClientRect();
-      const p = Math.min(1, Math.max(0, (mid - r.top) / r.height));
-      el.style.setProperty("--p", String(p));
-    };
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
-    return () => { window.removeEventListener("scroll", onScroll); window.removeEventListener("resize", onScroll); };
+    const items = [...(list.current?.children ?? [])];
+    const watch = new IntersectionObserver((seen) => {
+      for (const s of seen) if (s.isIntersecting) setActive(items.indexOf(s.target));
+    }, { rootMargin: "-50% 0px -50% 0px" });
+    items.forEach((el) => watch.observe(el));
+    return () => watch.disconnect();
+  }, []);
+
+  // Where the steps are a strip to swipe, the arrow keys have to reach it too
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 1024px)");
+    const set = () => { if (wide.matches) list.current?.removeAttribute("tabindex"); else list.current?.setAttribute("tabindex", "0"); };
+    set();
+    wide.addEventListener("change", set);
+    return () => wide.removeEventListener("change", set);
   }, []);
 
   return (
     <div className="story">
-      <ol className="story-steps" ref={list}>
+      <ol className="story-steps" ref={list} aria-label="One wedding, step by step">
         {steps.map((s, i) => (
-          <li key={s.title} ref={(el) => { refs.current[i] = el; }} data-i={i} className={i === active ? "is-active" : ""}>
-            <span className="story-num mono">{String(i + 1).padStart(2, "0")}</span>
-            <p className="story-kicker">{s.kicker}</p>
-            <h3 className="story-title">{s.title}</h3>
-            <p className="story-text">{s.text}</p>
-            <div className="story-inline">{s.visual}</div>
+          <li key={s.title} data-active={i === active || undefined}>
+            <div className="phone">{s.shot}</div>
+            <span className="story-n" aria-hidden>{i + 1}</span>
+            <h3>{s.title}</h3>
+            <p>{s.text}</p>
           </li>
         ))}
       </ol>
       <div className="story-stage" aria-hidden>
-        <div className="story-sticky">
+        <div className="story-place">
           {steps.map((s, i) => (
-            <div key={s.title} className={`story-frame${i === active ? " is-active" : ""}${i < active ? " is-past" : ""}`}>{s.visual}</div>
+            <div key={s.title} className="story-frame" data-active={i === active || undefined}>
+              <div className="phone">{s.shot}</div>
+              {s.paper && <div className="paper">{s.paper}</div>}
+            </div>
           ))}
-          <div className="story-dots">
-            {steps.map((s, i) => <span key={s.title} className={i <= active ? "on" : ""} />)}
-          </div>
         </div>
       </div>
     </div>

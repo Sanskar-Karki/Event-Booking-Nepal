@@ -2,113 +2,72 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Check } from "lucide-react";
+import Trigger from "./Trigger";
 import { usePopover } from "./usePopover";
-import { TriggerFace } from "./Trigger";
 
-export type Option = { value: string; label: string; hint?: string; disabled?: boolean };
-
-type Props = {
+export type Option = {
   value: string;
-  onChange: (v: string) => void;
-  options: readonly Option[];
-  placeholder?: string;
-  /** Small caption above the value, for the search bar style. */
-  caption?: string;
-  icon?: React.ReactNode;
-  name?: string;
-  required?: boolean;
-  className?: string;
-  "aria-label"?: string;
-  align?: "start" | "end";
+  label: string;
+  /** Stands for "nothing chosen", so the field shows it quietly */
+  none?: boolean;
 };
 
-/** A listbox dropdown in the site's own style, with full keyboard support. */
-export default function Select({ value, onChange, options, placeholder = "Choose one", caption, icon, name, required, className = "", align = "start", ...rest }: Props) {
-  const { open, setOpen, ref } = usePopover();
-  const btn = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLUListElement>(null);
+/** A list to choose one thing from, in the look of the site and with the keys of a normal one */
+export default function Select({ caption, icon, value, onChange, options, className = "" }: {
+  caption: string;
+  icon?: React.ReactNode;
+  value: string;
+  onChange: (value: string) => void;
+  options: readonly Option[];
+  className?: string;
+}) {
+  const { open, setOpen, close, ref } = usePopover();
   const id = useId();
+  const list = useRef<HTMLUListElement>(null);
   const [active, setActive] = useState(0);
-  const current = options.find((o) => o.value === value);
+  const chosen = options.find((o) => o.value === value);
 
   useEffect(() => {
-    if (!open) return;
-    const i = options.findIndex((o) => o.value === value && !o.disabled);
-    setActive(i >= 0 ? i : options.findIndex((o) => !o.disabled));
-    list.current?.focus({ preventScroll: true });
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (open) list.current?.focus({ preventScroll: true });
+  }, [open]);
+  useEffect(() => {
+    list.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active]);
 
-  useEffect(() => { list.current?.querySelector(".is-active")?.scrollIntoView({ block: "nearest" }); }, [active]);
-
-  const pick = (i: number) => {
-    if (options[i]?.disabled) return;
-    onChange(options[i].value);
-    setOpen(false);
-    btn.current?.focus();
-  };
-  const step = (from: number, dir: 1 | -1) => {
-    for (let i = from + dir; i >= 0 && i < options.length; i += dir) if (!options[i].disabled) return i;
-    return from;
-  };
+  const show = () => { setActive(Math.max(0, options.findIndex((o) => o.value === value))); setOpen(true); };
+  const pick = (i: number) => { close(); onChange(options[i].value); };
   const onKey = (e: React.KeyboardEvent) => {
-    const k = e.key;
-    if (k === "ArrowDown") { e.preventDefault(); setActive((a) => step(a, 1)); }
-    else if (k === "ArrowUp") { e.preventDefault(); setActive((a) => step(a, -1)); }
-    else if (k === "Home") { e.preventDefault(); setActive(step(-1, 1)); }
-    else if (k === "End") { e.preventDefault(); setActive(step(options.length, -1)); }
-    else if (k === "Enter" || k === " ") { e.preventDefault(); pick(active); }
-    else if (k === "Tab") setOpen(false);
-    else if (k.length === 1) {
-      const i = options.findIndex((o) => !o.disabled && o.label.toLowerCase().startsWith(k.toLowerCase()));
-      if (i >= 0) setActive(i);
+    const to = { ArrowDown: active + 1, ArrowUp: active - 1, Home: 0, End: options.length - 1 }[e.key];
+    if (to !== undefined) setActive(Math.min(options.length - 1, Math.max(0, to)));
+    else if (e.key === "Enter" || e.key === " ") pick(active);
+    else if (e.key === "Tab") { close(); return; } // the focus goes on from the button
+    else {
+      const i = e.key.length === 1 ? options.findIndex((o) => o.label.toLowerCase().startsWith(e.key.toLowerCase())) : -1;
+      if (i < 0) return;
+      setActive(i);
     }
+    e.preventDefault();
   };
 
   return (
     <div className={`dd ${className}`} ref={ref}>
       <button
-        ref={btn}
         type="button"
-        className="dd-trigger"
+        className="trigger"
         data-trigger
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-controls={open ? `${id}-list` : undefined}
-        aria-label={rest["aria-label"]}
-        onClick={() => setOpen((o) => !o)}
-        onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setOpen(true); } }}
+        aria-controls={open ? id : undefined}
+        onClick={() => (open ? close() : show())}
+        onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); show(); } }}
       >
-        <TriggerFace icon={icon} caption={caption} value={current?.label} placeholder={placeholder} />
+        <Trigger icon={icon} caption={caption} value={chosen?.none ? "" : chosen?.label} empty={chosen?.label} />
       </button>
-      {/* Keeps native form validation for required fields; it sits under the trigger so the browser's message points at it. */}
-      {(name || required) && (
-        <input className="dd-native" tabIndex={-1} aria-hidden name={name} required={required} value={value} onChange={() => {}} onInvalid={() => btn.current?.focus()} />
-      )}
       {open && (
-        <ul
-          ref={list}
-          id={`${id}-list`}
-          role="listbox"
-          tabIndex={-1}
-          aria-activedescendant={`${id}-${active}`}
-          className={`pop dd-list${align === "end" ? " pop-end" : ""}`}
-          onKeyDown={onKey}
-        >
+        <ul ref={list} id={id} className="pop pop-list" role="listbox" aria-label={caption} tabIndex={-1} aria-activedescendant={`${id}-${active}`} onKeyDown={onKey}>
           {options.map((o, i) => (
-            <li
-              key={o.value}
-              id={`${id}-${i}`}
-              role="option"
-              aria-selected={o.value === value}
-              aria-disabled={o.disabled || undefined}
-              className={`dd-option${i === active ? " is-active" : ""}`}
-              onPointerEnter={() => !o.disabled && setActive(i)}
-              onClick={() => pick(i)}
-            >
-              <span className="dd-option-text">
-                <span>{o.label}</span>
-                {o.hint && <span className="dd-hint">{o.hint}</span>}
-              </span>
+            <li key={o.value} id={`${id}-${i}`} role="option" aria-selected={o.value === value} className={i === active ? "is-active" : ""} onPointerMove={() => setActive(i)} onClick={() => pick(i)}>
+              {o.label}
               {o.value === value && <Check size={16} strokeWidth={1.5} aria-hidden />}
             </li>
           ))}
