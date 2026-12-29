@@ -5,26 +5,30 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button, IconButton } from "@/ui/button";
 import { ArrowRight, ChevronDown, FileText, Paperclip, X } from "lucide-react";
 import { attach, useSave } from "@/lib/api";
-import { rs } from "@/shared/money";
+import { rs } from "@/lib/format";
 import { debitNormal } from "@/shared/types";
+import { useRefused } from "../fields";
 import { Note } from "../kit";
 import { useAccounts, useSession } from "../session";
 import { toast } from "../Toaster";
 import { usePanel, type Posted } from "./panel";
 
 /** Header, scrolling body and a Save button that never leaves the screen */
-export function Frame({ title, subtitle, children, footer }: { title: React.ReactNode; subtitle?: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode }) {
-  const { close } = usePanel();
+export function Frame({ title, subtitle, tools, children, footer }: { title: React.ReactNode; subtitle?: React.ReactNode; /** Small buttons beside Close */ tools?: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode }) {
+  const { leave } = usePanel();
   return (
     <div className="frame">
       <div className="frame-head">
         <div className="grow">
-          <h2 className="h3">{title}</h2>
+          <h2 id="panel-title" className="h3">{title}</h2>
           {subtitle && <div className="text-sm muted">{subtitle}</div>}
         </div>
-        <IconButton small label="Close" onClick={close} style={{ marginTop: -2, marginRight: -6 }}>
-          <X size={18} />
-        </IconButton>
+        <div className="frame-tools">
+          {tools}
+          <IconButton small label="Close" onClick={leave}>
+            <X size={18} />
+          </IconButton>
+        </div>
       </div>
       <div className="frame-body">{children}</div>
       {footer && <div className="frame-foot">{footer}</div>}
@@ -32,17 +36,35 @@ export function Frame({ title, subtitle, children, footer }: { title: React.Reac
   );
 }
 
-/** A form inside the frame. Enter saves; so does ⌘Enter from a long text box. */
-export function Form({ title, subtitle, submit, label, saving, error, children, disabled, danger }: { title: string; subtitle?: React.ReactNode; submit: () => void; label: string; saving: boolean; error?: { message: string } | null; children: React.ReactNode; disabled?: boolean; danger?: boolean }) {
+/** For `needs`: the server wants at least four letters */
+export const needReason = (reason: string) => (reason.trim().length >= 4 ? null : reason.trim() ? "a longer reason" : "a reason");
+
+/** "a, b and c" */
+const listed = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+
+/**
+ * A form inside the frame. Enter saves; so does Ctrl+Enter from a long text box.
+ * Save can always be pressed: while something in `needs` is missing, it says what instead of saving.
+ */
+export function Form({ title, subtitle, submit, label, saving, error, children, needs = [], danger }: { title: string; subtitle?: React.ReactNode; submit: () => void; label: string; saving: boolean; error?: { message: string } | null; children: React.ReactNode; needs?: (string | false | null | undefined)[]; danger?: boolean }) {
+  const [asked, setAsked] = useState(false);
+  const form = useRefused(error);
+  const missing = needs.filter((n): n is string => !!n);
+  const go = () => {
+    if (saving) return;
+    if (missing.length) setAsked(true);
+    else submit();
+  };
   return (
     <form
+      ref={form}
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        if (!saving && !disabled) submit();
+        go();
       }}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !saving && !disabled) submit();
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), go());
       }}
     >
       <Frame
@@ -50,12 +72,8 @@ export function Form({ title, subtitle, submit, label, saving, error, children, 
         subtitle={subtitle}
         footer={
           <>
-            {error && (
-              <Note bad className="mb-12">
-                {error.message}
-              </Note>
-            )}
-            <Button type="submit" variant={danger ? "danger" : "primary"} size="lg" block disabled={saving || disabled}>
+            {asked && missing.length > 0 ? <Note bad>Still needed: {listed(missing)}</Note> : error && <Note bad className="note-server">{error.message}</Note>}
+            <Button type="submit" variant={danger ? "danger" : "primary"} size="lg" block disabled={saving}>
               {saving ? "Saving…" : label}
             </Button>
           </>
@@ -64,6 +82,16 @@ export function Form({ title, subtitle, submit, label, saving, error, children, 
         <div className="col gap-16">{children}</div>
       </Frame>
     </form>
+  );
+}
+
+/** One part of a long form, under its own small heading */
+export function Part({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="form-part">
+      <h3 className="form-part-title">{title}</h3>
+      {children}
+    </section>
   );
 }
 
@@ -79,8 +107,7 @@ export function MoreDetails({ children, open, summary }: { children: React.React
   return (
     <button type="button" className="more-details" aria-expanded={false} onClick={() => setShown(true)}>
       <ChevronDown size={14} />
-      More details
-      {summary && <span className="faint">· {summary}</span>}
+      <span>More details{summary && <span className="faint"> · {summary}</span>}</span>
     </button>
   );
 }

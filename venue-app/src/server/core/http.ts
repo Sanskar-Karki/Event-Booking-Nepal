@@ -3,7 +3,8 @@ import type { z } from "zod";
 import type { Permission } from "@/shared/permissions";
 import { read, sql, write, type Ctx, type Tx } from "./db";
 import { AppError, fromPg } from "./errors";
-import { apiKeyCtx, COOKIE, sessionCtx } from "./auth";
+import { apiKeyCtx, COOKIE, person, sessionCtx } from "./auth";
+import { planOf, whyClosed } from "./plan";
 
 type Params = Record<string, string>;
 export type Query = URLSearchParams;
@@ -15,6 +16,8 @@ interface Route {
   perm: Permission | null; // null = any signed-in person
   schema: z.ZodType | null;
   run: (tx: Tx, ctx: Ctx, input: never, params: Params) => Result;
+  /** Also when the venue's time is over: a printout, or taking somebody's access away */
+  always?: boolean;
 }
 const routes: Route[] = [];
 
@@ -22,9 +25,9 @@ const routes: Route[] = [];
 export function get(path: string, perm: Permission | null, run: (tx: Tx, ctx: Ctx, q: Query, p: Params) => Result) {
   routes.push({ method: "GET", pattern: path.split("/").filter(Boolean), perm, schema: null, run: run as Route["run"] });
 }
-/** A change. All of it is saved, or none of it. */
-export function change<S extends z.ZodType>(method: "POST" | "PUT" | "DELETE", path: string, perm: Permission, schema: S, run: (tx: Tx, ctx: Ctx, v: z.output<S>, p: Params) => Result) {
-  routes.push({ method, pattern: path.split("/").filter(Boolean), perm, schema, run: run as Route["run"] });
+/** A change. All of it is saved, or none of it. Refused once the venue's trial or paid time is over, unless it is `always` allowed. */
+export function change<S extends z.ZodType>(method: "POST" | "PUT" | "DELETE", path: string, perm: Permission, schema: S, run: (tx: Tx, ctx: Ctx, v: z.output<S>, p: Params) => Result, opts: { always?: boolean } = {}) {
+  routes.push({ method, pattern: path.split("/").filter(Boolean), perm, schema, run: run as Route["run"], ...opts });
 }
 
 function find(method: string, parts: string[]): { route: Route; params: Params } | "method" | null {
@@ -56,6 +59,8 @@ export function assertSameSite(req: Request) {
   if (site ? site === "same-origin" : hostOf(req.headers.get("origin")) === (req.headers.get("x-forwarded-host") ?? req.headers.get("host"))) return;
   throw new AppError("CROSS_SITE", "This request came from another website.", 403);
 }
+/** Where a request comes from, as the hosting's proxy or the server itself wrote it down */
+export const address = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0].trim() || req.headers.get("x-real-ip") || "unknown";
 const hostOf = (u: string | null) => {
   try {
     return u ? new URL(u).host : null;
@@ -117,7 +122,13 @@ export async function dispatch(req: Request, parts: string[]): Promise<Response>
     if (hit === "method") return json({ error: { code: "METHOD", message: "Method not allowed." } }, 405);
     const bearer = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
     const ctx = bearer ? await apiKeyCtx(bearer) : await sessionCtx(cookie(req));
-    if (!ctx) return json({ error: { code: "SIGNED_OUT", message: "Please sign in again." } }, 401);
+    if (!ctx) {
+      if (!bearer && (await person(cookie(req)))) return json({ error: { code: "NO_VENUE", message: "You are not at a venue at the moment." } }, 403);
+      return json({ error: { code: "SIGNED_OUT", message: "Please sign in again." } }, 401);
+    }
+    // One browser, two tabs: after switching venue in one of them, the other must not save into the wrong books
+    const seen = req.headers.get("x-venue");
+    if (!bearer && seen && seen !== String(ctx.tenantId)) throw new AppError("VENUE_CHANGED", "Another venue is open in this browser now. Nothing was saved.", 409);
     const { route, params } = hit;
     if (bearer ? route.perm === null || !ctx.can(route.perm) : route.perm && !ctx.can(route.perm)) return json({ error: { code: "FORBIDDEN", message: `Your role (${bearer ? "connected system" : ctx.role}) cannot do this. Ask the owner if you need access.` } }, 403);
     const run = route.run as (tx: Tx, ctx: Ctx, input: unknown, p: Params) => Result;
@@ -126,6 +137,7 @@ export async function dispatch(req: Request, parts: string[]): Promise<Response>
       return out instanceof Response ? out : json(out);
     }
     if (!bearer) assertSameSite(req);
+    if (ctx.readOnly && !route.always) throw new AppError("READ_ONLY", `${whyClosed(await read(ctx, (tx) => planOf(tx, ctx)))}, so nothing new can be saved. Everything can still be read, printed and downloaded.`, 403);
     const input = parse(route.schema!, await body(req));
     // requests that carry or return a secret are never remembered
     const key = parts[0] === "api-keys" || parts[0] === "staff" ? null : req.headers.get("idempotency-key");

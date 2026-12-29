@@ -1,47 +1,39 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { ago, balances, makeEvent, owner, R, venue, type Venue } from "./helpers";
-import * as route from "@/app/api/v1/[...path]/route";
+import { call, HOST, login } from "./api";
 import { read, Tx } from "@/server/core/db";
 import * as lists from "@/server/core/lists";
-import { hashPassword } from "@/server/core/auth";
 import { createVenue } from "../scripts/lib/new-venue";
-import type { Role } from "@/shared/permissions";
-
-const HOST = "books.test";
-interface Opts { cookie?: string; bearer?: string; key?: string; site?: string | null; origin?: string }
-async function call(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown, o: Opts = {}) {
-  const headers: Record<string, string> = { host: HOST };
-  if (body !== undefined) headers["content-type"] = "application/json";
-  if (o.cookie) headers.cookie = `mandap_session=${o.cookie}`;
-  if (o.bearer) headers.authorization = `Bearer ${o.bearer}`;
-  if (o.key) headers["idempotency-key"] = o.key;
-  if (o.site !== null) headers["sec-fetch-site"] = o.site ?? "same-origin";
-  if (o.origin) headers.origin = o.origin;
-  const url = new URL(`https://${HOST}/api/v1/${path}`);
-  const res = await route[method](new Request(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), { params: Promise.resolve({ path: url.pathname.split("/").slice(3) }) });
-  const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null, cookie: res.headers.get("set-cookie") };
-}
-async function login(v: Venue, role: Role = "Owner") {
-  let phone = v.phone;
-  if (role !== "Owner") {
-    phone = `97${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
-    const u = (await owner.query(`insert into users (name, phone, password_hash) values ($1, $2, $3) returning id`, [role, phone, await hashPassword("correct horse")])).rows[0].id;
-    await owner.query(`insert into memberships values ($1, $2, $3)`, [v.id, u, role]);
-  }
-  const r = await call("POST", "session/sign-in", { login: phone, password: "correct horse" });
-  expect(r.status).toBe(200);
-  expect(r.cookie).toMatch(/HttpOnly/);
-  expect(r.cookie).toMatch(/SameSite=Lax/);
-  expect(r.cookie).toMatch(/Secure/);
-  return r.cookie!.match(/mandap_session=([^;]+)/)![1];
-}
+import { dial } from "@/shared/phone";
 
 let v: Venue;
 let cookie: string;
 beforeAll(async () => {
   v = await venue();
   cookie = await login(v);
+});
+
+describe("finding a family", () => {
+  it("by phone, however the number was written down or is typed now", async () => {
+    const own = await venue();
+    const me = await login(own);
+    const as = async (p: string) => (await call("GET", p, undefined, { cookie: me })).body;
+    const dashes = await makeEvent(own, { customerName: "Sita Shrestha", customerPhone: "985-1234567" });
+    const two = await makeEvent(own, { customerName: "Hari Rai", customerPhone: "+977 9803000111 / 9841000999" });
+    for (const [q, id] of [["9851234567", dashes.id], ["985 1234567", dashes.id], ["+977 985-1234567", dashes.id], ["९८५१२३४५६७", dashes.id], ["12345", dashes.id], ["9841000999", two.id], ["980-3000111", two.id]] as const) {
+      const at = encodeURIComponent(q);
+      expect((await as(`search?q=${at}`)).events.map((e: { id: number }) => e.id), q).toEqual([id]);
+      expect((await as(`events?q=${at}`)).rows.map((e: { id: number }) => e.id), q).toEqual([id]);
+      expect((await as(`customers?q=${at}`)).map((c: { name: string }) => c.name), q).toEqual([id === two.id ? "Hari Rai" : "Sita Shrestha"]);
+    }
+    // marks alone are no number, so they do not bring up everybody
+    for (const q of ["--", "( )", "+977 1111111"]) expect((await as(`events?q=${encodeURIComponent(q)}`)).rows, q).toEqual([]);
+  });
+  it("keeps a number typed on a Nepali keyboard as one that can be dialled", async () => {
+    const e = await call("POST", "events", { customerName: "Maya Rai", customerPhone: "९८४१-०००१११", eventType: "Wedding", eventDate: ago(-40), hallAmount: R(100) }, { cookie });
+    expect((await call("GET", `events/${e.body.id}`, undefined, { cookie })).body.event.customer_phone).toBe("9841-000111");
+    expect(["9841000999 / 9803000111", "+977 985-1012345", "९८५१०१२३४५"].map(dial)).toEqual(["tel:9841000999", "tel:+9779851012345", "tel:9851012345"]);
+  });
 });
 
 describe("signing in", () => {
@@ -144,7 +136,50 @@ describe("protection", () => {
     expect((await call("POST", "journals", { date: ago(1), narration: "x", lines: [] }, { cookie: manager })).status).toBe(403);
     expect((await call("PUT", "venue", {}, { cookie: acct })).status).toBe(403);
     const kitchen = await login(v, "Kitchen");
-    expect((await call("GET", "overview", undefined, { cookie: kitchen })).status).toBe(403);
+    for (const p of ["overview", "events", `events/${e.id}`, "money-accounts", "price-list", "search?q=sita"]) {
+      const r = await call("GET", p, undefined, { cookie: kitchen });
+      if (p.startsWith("search")) expect(r.body.events, p).toEqual([]);
+      else expect(r.status, p).toBe(403);
+    }
+    expect((await call("GET", `calendar?from=${ago(30)}&to=${ago(0)}`, undefined, { cookie: kitchen })).status).toBe(200);
+    // the front desk takes bookings; what they cost and who may be let go is decided by others
+    const b = { customerName: "Maya Rai", eventType: "Wedding", eventDate: ago(-30), hallAmount: R(100) };
+    expect((await call("POST", "events", b, { cookie: kitchen })).status).toBe(403);
+    const made = await call("POST", "events", { ...b, status: "tentative", holdUntil: ago(-2) }, { cookie: desk });
+    expect(made.status).toBe(200);
+    expect((await call("POST", `events/${made.body.id}/release`, {}, { cookie: desk })).status).toBe(200);
+    expect((await call("POST", `events/${e.id}/cancel`, { reason: "just because" }, { cookie: desk })).status).toBe(403);
+    for (const c of [desk, manager]) expect((await call("POST", "halls", { name: "New Hall" }, { cookie: c })).status).toBe(403);
+  });
+  it("lets the front desk see what customers paid in any month, never what the venue earned", async () => {
+    const x = await venue();
+    const [boss, desk] = [await login(x), await login(x, "Front desk")];
+    const e = await makeEvent(x, { eventDate: ago(2) });
+    const pay = (rupees: number, date: string, account = "Main Cash") => call("POST", `events/${e.id}/collections`, { amount: R(rupees), accountId: x.acc(account), date }, { cookie: desk });
+    await pay(1000, ago(80));
+    await pay(2000, ago(40), "eSewa Wallet");
+    const twice = await pay(700, ago(40));
+    expect((await call("POST", `entries/${twice.body.id}/reverse`, { reason: "typed twice" }, { cookie: boss })).status).toBe(200);
+    expect((await call("POST", `events/${e.id}/complete`, {}, { cookie: boss })).status).toBe(200);
+    await call("POST", "expenses", { date: ago(40), accountId: x.acc("Main Cash"), lines: [{ accountId: x.acc("Daily Supplies"), description: "Ice", net: R(5) }] }, { cookie: boss });
+
+    // the months to choose from, with their money taken out
+    const months = async (cookie: string) => (await call("GET", "periods", undefined, { cookie })).body as { label: string; status: string; income: number; expense: number; entries: number; history: unknown[] }[];
+    const [all, seen] = [await months(boss), await months(desk)];
+    expect(all.reduce((a, m) => a + m.income, 0)).toBe(R(500000));
+    expect(seen.map((m) => [m.label, m.status])).toEqual(all.map((m) => [m.label, m.status]));
+    for (const m of seen) expect(m).toMatchObject({ income: 0, expense: 0, entries: 0, history: [] });
+
+    // receipts of a period, with their total; the reversed one is listed but not counted
+    const received = (q: string) => call("GET", `money/received?${q}`, undefined, { cookie: desk });
+    const some = (await received(`from=${ago(60)}&to=${ago(30)}`)).body;
+    expect(some.totals).toMatchObject({ total: R(2000), n: 1 });
+    expect(some.rows.every((r: { type: string }) => r.type === "collection")).toBe(true);
+    expect(some.rows).toHaveLength(2);
+    // a search looks through every month, so it has no total
+    const found = (await received("q=Sita")).body;
+    expect(found.totals).toBeNull();
+    expect(found.rows).toHaveLength(3);
   });
   it("never shows another venue's records, even by guessing numbers", async () => {
     const other = await venue();
@@ -183,6 +218,23 @@ describe("answers a person can understand", () => {
     expect(await on(ago(-3))).toMatch(/future/i);
     expect(await on("2099-01-01")).toBe("Check the year");
   });
+  it("says which box holds a name or number that is already used", async () => {
+    const twice = async (path: string, body: object, box: string, second = body) => {
+      expect((await call("POST", path, body, { cookie })).status, path).toBe(200);
+      const r = await call("POST", path, second, { cookie });
+      expect(r.status, path).toBe(409);
+      expect(Object.keys(r.body.error.fields ?? {}), path).toEqual([box]);
+      expect(r.body.error.fields[box], path).toBe(r.body.error.message);
+    };
+    await twice("suppliers", { name: "Annapurna Flowers" }, "name", { name: "annapurna flowers" });
+    await twice("accounts", { name: "Garden maintenance", code: "5801", profile: "Operating Expense" }, "name", { name: "Garden Maintenance", code: "5802", profile: "Operating Expense" } as never);
+    await twice("accounts", { name: "Swimming pool", code: "5803", profile: "Operating Expense" }, "code", { name: "Tennis court", code: "5803", profile: "Operating Expense" } as never);
+    await twice("halls", { name: "Rooftop" }, "name");
+    await twice("price-list", { kind: "service", name: "Stage", price: 0 }, "name");
+    await twice("staff", { name: "Gita Lama", phone: `95${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`, role: "Kitchen", password: "a long password" }, "phone");
+    const bill = { supplier: { name: "Kalimati Traders" }, billNo: "K-1", billDate: ago(3), dueDate: ago(-10), lines: [{ accountId: v.acc("Food & Ingredients"), description: "Rice", net: R(100) }] };
+    await twice("bills", bill, "billNo");
+  });
   it("never leaks a raw database error", async () => {
     for (const p of ["entries?cursor=%27;drop", "entries?q=%25%5C%27", "entries/99999999999999999999", "reports/ledger/1?from=2026-13-45&to=x", "events?view=__proto__", "bills?supplier=1e9"]) {
       const r = await call("GET", p, undefined, { cookie });
@@ -210,11 +262,22 @@ describe("the booking system's connection", () => {
   });
 });
 
+it("Home names the holds that ran out or end by tomorrow, so the family gets a call", async () => {
+  const x = await venue();
+  const c = await login(x);
+  await call("GET", "session/me", undefined, { cookie: c }); // creates this year's months
+  const soon = (n: number) => ago(-n);
+  await makeEvent(x, { customerName: "Ends tomorrow", status: "tentative", eventDate: soon(20), holdUntil: soon(1) });
+  await makeEvent(x, { customerName: "Has time", status: "tentative", eventDate: soon(20), holdUntil: soon(2) });
+  await makeEvent(x, { customerName: "Booked", eventDate: soon(20) });
+  expect((await call("GET", "overview", undefined, { cookie: c })).body.holds.map((e: { customer_name: string }) => e.customer_name)).toEqual(["Ends tomorrow"]);
+});
+
 it("every screen's read works on a venue with data, and on an empty one", async () => {
   const empty = await venue();
   const c2 = await login(empty);
   const id = (await read(v.ctx, (tx) => lists.entries(tx, v.ctx, { limit: 1 }))).rows[0].id;
-  const reads = ["overview", "events", "events?view=waiting&q=si", "suppliers", "bills", "bills?view=all&q=ka", "entries?type=expense,bill&from=2026-01-01", "money-accounts", `reports/ledger/${empty.acc("Main Cash")}?from=2026-07-17&to=2026-12-01`, "reports/profit-loss?from=2026-07-17&to=2026-12-01", "reports/balance-sheet", "reports/trial-balance", "reports/cash-flow?from=2026-07-17&to=2026-12-01", "reports/receivables", "reports/payables", "reports/vat?from=2026-07-17&to=2026-12-01", `reports/ledger/${v.acc("Main Cash")}?from=2026-07-17&to=2026-12-01`, "reports/health", "periods", "accounts", "search?q=sita", "activity", "venue", "staff", "api-keys", `entries/${id}`];
+  const reads = ["overview", "money", `money/received?from=${ago(60)}&to=${ago(0)}`, "money/received?q=sita", "books/overview", `books/journal?from=${ago(60)}&to=${ago(0)}`, "reports/takings", `reports/event-profit?from=${ago(60)}&to=${ago(0)}`, `calendar?from=${ago(20)}&to=${ago(-40)}`, "halls", "price-list", "customers?q=si", "events?view=held", "events", "events?view=waiting&q=si", "suppliers", "bills", "bills?view=all&q=ka", "entries?type=expense,bill&from=2026-01-01", "money-accounts", `reports/ledger/${empty.acc("Main Cash")}?from=2026-07-17&to=2026-12-01`, "reports/profit-loss?from=2026-07-17&to=2026-12-01", "reports/balance-sheet", "reports/trial-balance", "reports/cash-flow?from=2026-07-17&to=2026-12-01", "reports/receivables", "reports/payables", "reports/vat?from=2026-07-17&to=2026-12-01", `reports/ledger/${v.acc("Main Cash")}?from=2026-07-17&to=2026-12-01`, "reports/health", "periods", "accounts", "search?q=sita", "activity", "venue", "staff", "api-keys", `entries/${id}`];
   for (const [who, c] of [["data", cookie], ["empty", c2]] as const) {
     await call("GET", "session/me", undefined, { cookie: c }); // creates this year's months
     for (const p of reads) {

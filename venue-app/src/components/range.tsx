@@ -56,7 +56,8 @@ export function useRange(initial: "month" | "year" = "month"): { range: Range | 
   return { range, set, months: months ?? [] };
 }
 
-export function RangePicker({ range, set, months }: { range: Range | null; set: (from: string, to: string) => void; months: Period[] }) {
+/** `first`: it begins a line, so its left arrow lines up with the page edge */
+export function RangePicker({ range, set, months, first }: { range: Range | null; set: (from: string, to: string) => void; months: Period[]; first?: boolean }) {
   const { today } = useSession();
   const { venue } = useVenue();
   const [el, setEl] = useState<HTMLElement | null>(null);
@@ -79,9 +80,9 @@ export function RangePicker({ range, set, months }: { range: Range | null; set: 
   const yearFrom = bsToISO(y, 4, 1);
   const start = venue && venue.books_open_date > yearFrom ? venue.books_open_date : yearFrom;
   return (
-    <div className={`flex items-center ${css.picker}`}>
+    <div className={`flex items-center${i >= 0 ? ` ${css.arrows}` : ""}${first ? ` ${css.first}` : ""}`}>
       {i >= 0 && <IconButton small label="Month before" disabled={!months[i + 1]} onClick={() => set(months[i + 1].start_date, months[i + 1].end_date)}><ChevronLeft size={18} /></IconButton>}
-      <Button onClick={(e) => (el ? close() : setEl(e.currentTarget))} icon={<CalendarDays size={15} />} aria-haspopup="dialog">{range.label}</Button>
+      <Button onClick={(e) => (el ? close() : setEl(e.currentTarget))} icon={<CalendarDays size={15} />} aria-haspopup="dialog" className="is-period">{range.label}</Button>
       {i >= 0 && <IconButton small label="Month after" disabled={i === 0} onClick={() => set(months[i - 1].start_date, months[i - 1].end_date)}><ChevronRight size={18} /></IconButton>}
       <Popover open={!!el} anchor={el} onClose={dismiss} place="bottom-end" className={css.pop}>
         {custom ? (

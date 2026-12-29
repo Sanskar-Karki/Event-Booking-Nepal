@@ -1,9 +1,15 @@
+import { plainPhone } from "@/shared/phone";
 import { and, sql, type Ctx, type Sql, type Tx } from "./db";
 import { notFound } from "./errors";
 import { todayFor } from "./ledger";
 
 export const PAGE = 50;
 export const like = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+/** A family that calls is found however its number was written down or is typed now: "+977 985-1012345" is 9851012345 */
+export const phoneLike = (column: Sql, q: string): Sql => {
+  const digits = plainPhone(q).replace("+", "");
+  return /^\d{2,}$/.test(digits) ? sql`regexp_replace(${column}, '\\D', '', 'g') like ${like(digits)}` : sql`false`;
+};
 
 /** "2026-12-01_381": continue after this row. Pages stay correct while new rows are being added. */
 export function cursor(c?: string): [string, number] | null {
@@ -16,7 +22,7 @@ export function page<T>(rows: T[], key: (r: T) => string): { rows: T[]; next: st
 
 // ---------- events ----------
 
-const eventMoney = sql`
+export const eventMoney = sql`
   left join lateral (
     select coalesce(sum(l.credit - l.debit) filter (where a.system_key = 'advances'), 0)::bigint as advances,
            coalesce(sum(l.debit - l.credit) filter (where a.system_key = 'receivable'), 0)::bigint as receivable
@@ -38,7 +44,7 @@ const eventTotals = sql`
     select case when e.status = 'completed' then coalesce(sum(case d.kind when 'invoice' then d.total else -d.total end), 0)::bigint else e.total end as billed
     from sales_documents d where d.tenant_id = e.tenant_id and d.event_id = e.id) b on true`;
 
-export type EventView = "all" | "upcoming" | "waiting" | "owing" | "completed" | "cancelled";
+export type EventView = "all" | "upcoming" | "held" | "waiting" | "owing" | "completed" | "cancelled";
 export interface EventListRow {
   id: number;
   booking_ref: string;
@@ -49,8 +55,11 @@ export interface EventListRow {
   shift: string;
   hall: string;
   guests: number;
+  menu: string;
   total: number;
   status: "tentative" | "confirmed" | "completed" | "cancelled";
+  /** On hold: the last day the date is kept for them */
+  hold_until: string | null;
   advances: number;
   receivable: number;
   billed: number;
@@ -62,63 +71,80 @@ export async function events(tx: Tx, ctx: Ctx, f: { view: EventView; q: string; 
   const views: Record<EventView, Sql> = {
     all: sql`true`,
     upcoming: sql`e.status in ('tentative', 'confirmed') and e.event_date >= ${today}`,
-    waiting: sql`e.status in ('tentative', 'confirmed') and e.event_date < ${today} and e.total > 0`,
+    held: sql`e.status = 'tentative' and e.event_date >= ${today}`,
+    // a hold that ran out before its day was never an event
+    waiting: sql`(e.status = 'confirmed' or (e.status = 'tentative' and e.hold_until is null)) and e.event_date < ${today} and e.total > 0`,
     owing: sql`m.receivable > 0`,
     completed: sql`e.status = 'completed'`,
     cancelled: sql`e.status = 'cancelled'`,
   };
   // what happens next comes first; everything else is newest first
-  const up = f.view === "upcoming";
+  const up = f.view === "upcoming" || f.view === "held";
+  // on hold: the one that runs out first is the first to call
+  const at = f.view === "held" ? sql`coalesce(e.hold_until, e.event_date)` : sql`e.event_date`;
   const c = cursor(f.cursor);
   const where = and([
     sql`e.tenant_id = ${ctx.tenantId}`,
     Object.hasOwn(views, f.view) ? views[f.view] : views.all,
-    f.q ? sql`(e.customer_name ilike ${like(f.q)} or e.booking_ref ilike ${like(f.q)} or e.event_ref ilike ${like(f.q)} or e.customer_phone like ${like(f.q)})` : sql`true`,
-    c ? (up ? sql`(e.event_date, e.id) > (${c[0]}::date, ${c[1]}::bigint)` : sql`(e.event_date, e.id) < (${c[0]}::date, ${c[1]}::bigint)`) : sql`true`,
+    f.q ? sql`(e.customer_name ilike ${like(f.q)} or e.booking_ref ilike ${like(f.q)} or e.event_ref ilike ${like(f.q)} or ${phoneLike(sql`e.customer_phone`, f.q)})` : sql`true`,
+    c ? (up ? sql`(${at}, e.id) > (${c[0]}::date, ${c[1]}::bigint)` : sql`(${at}, e.id) < (${c[0]}::date, ${c[1]}::bigint)`) : sql`true`,
   ]);
   const rows = await tx.many<EventListRow>(sql`
-    select e.id, e.booking_ref, e.customer_name, e.customer_phone, e.event_type, e.event_date, e.shift, e.hall, e.guests, e.total, e.status, m.advances, m.receivable, b.billed, r.received
-    from events e ${eventMoney} ${eventTotals} where ${where} ${up ? sql`order by e.event_date, e.id` : sql`order by e.event_date desc, e.id desc`} limit ${PAGE + 1}`);
+    select e.id, e.booking_ref, e.customer_name, e.customer_phone, e.event_type, e.event_date, e.shift, e.hall, e.guests, e.menu, e.total, e.status, e.hold_until, m.advances, m.receivable, b.billed, r.received
+    from events e ${eventMoney} ${eventTotals} where ${where} ${up ? sql`order by ${at}, e.id` : sql`order by ${at} desc, e.id desc`} limit ${PAGE + 1}`);
   const counts = await tx.one<Record<EventView, number>>(sql`
-    select count(*) as all, count(*) filter (where ${views.upcoming}) as upcoming, count(*) filter (where ${views.waiting}) as waiting, count(*) filter (where ${views.owing}) as owing,
+    select count(*) as all, count(*) filter (where ${views.upcoming}) as upcoming, count(*) filter (where ${views.held}) as held, count(*) filter (where ${views.waiting}) as waiting, count(*) filter (where ${views.owing}) as owing,
       count(*) filter (where ${views.completed}) as completed, count(*) filter (where ${views.cancelled}) as cancelled
     from events e ${eventMoney} where e.tenant_id = ${ctx.tenantId}`);
-  return { ...page(rows, (r) => `${r.event_date}_${r.id}`), counts };
+  return { ...page(rows, (r) => `${(f.view === "held" && r.hold_until) || r.event_date}_${r.id}`), counts };
 }
 
 export async function event(tx: Tx, ctx: Ctx, id: number) {
-  const e = await tx.maybe<Record<string, unknown> & { id: number }>(sql`select e.*, m.advances, m.receivable, b.billed, r.received from events e ${eventMoney} ${eventTotals} where e.tenant_id = ${ctx.tenantId} and e.id = ${id}`);
-  if (!e) throw notFound("This event");
+  const e = await tx.maybe<Record<string, unknown> & { id: number; customer_phone: string }>(sql`select e.*, m.advances, m.receivable, b.billed, r.received,
+      exists (select 1 from calendar_days d where d.tenant_id = e.tenant_id and d.day = e.event_date and d.wedding) as wedding_date
+    from events e ${eventMoney} ${eventTotals} where e.tenant_id = ${ctx.tenantId} and e.id = ${id}`);
+  if (!e) throw notFound("This booking");
+  delete e.slot;
   return {
     event: e,
     entries: (await entries(tx, ctx, { eventId: id, limit: 200 })).rows,
     documents: await tx.many(sql`select id, kind, number, doc_date, taxable, vat, total, reason, entry_id from sales_documents where tenant_id = ${ctx.tenantId} and event_id = ${id} order by id`),
     activity: await tx.many(sql`select id, at, user_name, action, summary from audit_log where tenant_id = ${ctx.tenantId} and ((entity = 'event' and entity_id = ${id}) or (entity = 'entry' and entity_id in (select j.id from journal_entries j where j.tenant_id = ${ctx.tenantId} and j.event_id = ${id}))) order by id desc limit 50`),
+    // the same family's other bookings, found by their phone number
+    others: e.customer_phone
+      ? await tx.many<{ id: number; booking_ref: string; event_type: string; event_date: string; status: EventListRow["status"]; hold_until: string | null }>(sql`select id, booking_ref, event_type, event_date, status, hold_until from events where tenant_id = ${ctx.tenantId} and customer_phone = ${e.customer_phone} and id <> ${id} order by event_date desc limit 5`)
+      : [],
   };
+}
+
+/** Customer money that came in between two days, and what was given back. A reversed receipt or refund is never counted. */
+export function received(tx: Tx, ctx: Ctx, from: string, to: string) {
+  return tx.one<{ total: number; n: number; refunded: number }>(sql`
+    select coalesce(sum(l.debit) filter (where j.type = 'collection'), 0)::bigint as total, (count(distinct j.id) filter (where j.type = 'collection' and l.debit > 0))::int as n,
+      coalesce(sum(l.credit) filter (where j.type = 'refund'), 0)::bigint as refunded
+    from journal_entries j join journal_lines l on l.tenant_id = j.tenant_id and l.entry_id = j.id join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id
+    where j.tenant_id = ${ctx.tenantId} and j.type in ('collection', 'refund') and j.entry_date between ${from} and ${to} and a.profile in ('Cash', 'Bank / Wallet')
+      and not exists (select 1 from journal_entries r where r.tenant_id = j.tenant_id and r.reversal_of = j.id)`);
 }
 
 /**
  * The Money page: what came in, what is late, what is held, and every event with a balance.
- * Late means the event has happened and the family still owes. A reversed receipt is never counted.
+ * Late means the event has happened and the family still owes.
  */
 export async function desk(tx: Tx, ctx: Ctx, month: { start_date: string; label: string }) {
   const today = todayFor(ctx);
   const t = ctx.tenantId;
-  const got = await tx.one<{ month: number; month_n: number; today: number; today_n: number }>(sql`
-    select coalesce(sum(l.debit), 0)::bigint as month, count(distinct j.id)::int as month_n,
-      coalesce(sum(l.debit) filter (where j.entry_date = ${today}), 0)::bigint as today, (count(distinct j.id) filter (where j.entry_date = ${today}))::int as today_n
-    from journal_entries j join journal_lines l on l.tenant_id = j.tenant_id and l.entry_id = j.id join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id
-    where j.tenant_id = ${t} and j.type = 'collection' and j.entry_date between ${month.start_date} and ${today} and l.debit > 0 and a.profile in ('Cash', 'Bank / Wallet')
-      and not exists (select 1 from journal_entries r where r.tenant_id = j.tenant_id and r.reversal_of = j.id)`);
+  const thisMonth = await received(tx, ctx, month.start_date, today);
+  const now = await received(tx, ctx, today, today);
   const owed = await tx.many<EventListRow & { due: number }>(sql`
     select * from (
-      select e.id, e.booking_ref, e.customer_name, e.customer_phone, e.event_type, e.event_date, e.shift, e.hall, e.guests, e.total, e.status, m.advances, m.receivable, b.billed, r.received,
+      select e.id, e.booking_ref, e.customer_name, e.customer_phone, e.event_type, e.event_date, e.shift, e.hall, e.guests, e.menu, e.total, e.status, e.hold_until, m.advances, m.receivable, b.billed, r.received,
         (case when e.status = 'completed' then m.receivable else e.total - m.advances end)::bigint as due
       from events e ${eventMoney} ${eventTotals} where e.tenant_id = ${t} and e.status in ('confirmed', 'completed')) x
     where x.due > 0 order by x.status = 'completed' desc, x.event_date, x.id`);
   const held = await tx.one<{ b: number }>(sql`select coalesce(sum(l.credit - l.debit), 0)::bigint as b from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id and a.system_key = 'advances' where l.tenant_id = ${t}`);
   const late = owed.filter((e) => e.status === "completed");
-  return { month: month.label, received: { total: got.month, n: got.month_n }, takenToday: { total: got.today, n: got.today_n }, late: { total: late.reduce((a, e) => a + e.due, 0), n: late.length }, held: held.b, owed };
+  return { month: month.label, received: { total: thisMonth.total, n: thisMonth.n }, takenToday: { total: now.total, n: now.n }, late: { total: late.reduce((a, e) => a + e.due, 0), n: late.length }, held: held.b, owed };
 }
 
 // ---------- transactions ----------
@@ -183,7 +209,7 @@ export async function entries(tx: Tx, ctx: Ctx, f: EntryFilter) {
 
 export async function entry(tx: Tx, ctx: Ctx, id: number) {
   const e = await tx.maybe<EntryListRow>(sql`
-    select e.*, ev.booking_ref, ev.customer_name, s.name as supplier, o.number as reversal_of_number, r.id as reversed_by, r.number as reversed_by_number, p.label as period, p.status as period_status,
+    select e.*, ev.booking_ref, ev.customer_name, s.name as supplier, o.number as reversal_of_number, r.id as reversed_by, r.number as reversed_by_number, p.label as period, p.status as period_status, p.start_date as period_start, p.end_date as period_end,
       (select count(*)::int from print_log pl where pl.tenant_id = e.tenant_id and pl.entry_id = e.id) as prints
     from journal_entries e join periods p on p.tenant_id = e.tenant_id and p.id = e.period_id left join events ev on ev.tenant_id = e.tenant_id and ev.id = e.event_id left join suppliers s on s.tenant_id = e.tenant_id and s.id = e.supplier_id
       left join journal_entries o on o.tenant_id = e.tenant_id and o.id = e.reversal_of left join journal_entries r on r.tenant_id = e.tenant_id and r.reversal_of = e.id
@@ -221,8 +247,8 @@ export async function search(tx: Tx, ctx: Ctx, q: string) {
   const p = like(q);
   const books = ctx.can("books.view");
   return {
-    events: ctx.can("events.view") ? await tx.many(sql`select id, booking_ref, customer_name, event_type, event_date, status from events where tenant_id = ${ctx.tenantId} and (customer_name ilike ${p} or booking_ref ilike ${p} or customer_phone like ${p}) order by event_date desc limit 6`) : [],
-    suppliers: books ? await tx.many(sql`select id, name, phone from suppliers where tenant_id = ${ctx.tenantId} and (name ilike ${p} or phone like ${p}) order by name limit 5`) : [],
+    events: ctx.can("events.view") ? await tx.many(sql`select id, booking_ref, customer_name, event_type, event_date, status, hold_until from events where tenant_id = ${ctx.tenantId} and (customer_name ilike ${p} or booking_ref ilike ${p} or ${phoneLike(sql`customer_phone`, q)}) order by event_date desc limit 6`) : [],
+    suppliers: books ? await tx.many(sql`select id, name, phone from suppliers where tenant_id = ${ctx.tenantId} and (name ilike ${p} or ${phoneLike(sql`phone`, q)}) order by name limit 5`) : [],
     bills: books ? await tx.many(sql`select b.id, b.bill_no, s.name as supplier, b.total from bills b join suppliers s on s.tenant_id = b.tenant_id and s.id = b.supplier_id where b.tenant_id = ${ctx.tenantId} and b.bill_no ilike ${p} order by b.id desc limit 5`) : [],
     entries: books ? await tx.many(sql`select id, number, narration, amount, entry_date, type from journal_entries where tenant_id = ${ctx.tenantId} and (number ilike ${p} or reference ilike ${p} or narration ilike ${p}) order by entry_date desc, id desc limit 6`) : [],
     accounts: books ? await tx.many(sql`select id, code, name from accounts where tenant_id = ${ctx.tenantId} and (name ilike ${p} or code like ${p}) order by code limit 5`) : [],

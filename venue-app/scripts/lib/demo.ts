@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { ROOT } from "./env";
 import { sql, write, type Ctx } from "../../src/server/core/db";
+import { addDays, todayNepal } from "../../src/shared/dates";
 import type { Permission } from "../../src/shared/permissions";
 import * as bills from "../../src/server/modules/accounts/bills";
 import * as ev from "../../src/server/core/events";
@@ -14,10 +15,12 @@ import * as S from "../../src/shared/schemas";
 // Only the parts of the prototype's types that are used here.
 interface Reversal { date: string; by: string; reason: string }
 interface Rec { id: string; tenantId: string; date: string; amount: number; createdBy: string; reversal?: Reversal }
-interface Booking { id: string; eventId: string; tenantId: string; createdAt: string; date: string; eventType: string; guests: number; shift: string; hallId: string; customer: { name: string; phone: string }; status: "Unconfirmed" | "Confirmed" | "Completed" | "Cancelled"; notes: string }
+interface Booking { id: string; eventId: string; tenantId: string; createdAt: string; date: string; eventType: string; guests: number; shift: string; hallId: string; packageId: string; packagePrice: number; services: { name: string; price: number }[]; customer: { name: string; phone: string }; status: "Unconfirmed" | "Confirmed" | "Completed" | "Cancelled"; notes: string }
 interface Payment { tenantId: string; bookingId: string; date: string; kind: string; method: string; amount: number; receivedBy: string; note: string }
 export interface DemoData {
-  halls: { id: string; name: string }[];
+  halls: { id: string; tenantId: string; name: string; type: string; capacity: number; charges: { Morning: number; Evening: number; "Whole Day": number } }[];
+  packages: { id: string; tenantId: string; name: string; price: number; description: string; itemIds: string[] }[];
+  services: { tenantId: string; name: string; price: number; description: string }[];
   bookings: Booking[];
   payments: Payment[];
   purchases: (Rec & { supplier: string; supplierPhone?: string; billNo: string; dueDate: string; category: string; items: string })[];
@@ -27,9 +30,10 @@ export interface DemoData {
   adjustments: (Rec & { account: string; direction: "increase" | "decrease"; reason: string })[];
   accounts: { tenantId: string; name: string; openingBalance: number }[];
 }
-export interface DemoTenant { id: string; name: string; slug: string; address: string; city: string; phone: string; pan: string; vatRegistered: boolean; purchasePolicy: "expense" | "inventory"; booksOpenedAt: string }
+export interface DemoTenant { id: string; name: string; slug: string; address: string; city: string; phone: string; pan: string; vatRegistered: boolean; purchasePolicy: "expense" | "inventory"; booksOpenedAt: string; saaitPremiumPct: number; advancePct: number }
 export interface DemoLogic {
   TENANTS: DemoTenant[];
+  MENU_ITEMS: { id: string; name: string }[];
   seed: (today: Date) => DemoData;
   computeTotals: (b: Booking, vatRegistered: boolean) => { hall: number; menu: number; services: number; discount: number; vat: number; total: number };
   isPreCompletion: (p: Payment, b: Booking) => boolean;
@@ -58,10 +62,25 @@ export async function loadDemo(): Promise<DemoLogic> {
 
 export const paisa = (rupees: number) => Math.round(rupees * 100);
 
+const pad = (n: number) => String(n).padStart(2, "0");
+/** Minutes since midnight in Nepal */
+const minuteNow = () => {
+  const [h, m] = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kathmandu", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date()).split(":").map(Number);
+  return h * 60 + m;
+};
+/** A cheque or a QR code is written on the receipt; for cash and wallets the account already says it */
+export const paper = (method: string) => (["Cash", "eSewa", "Khalti"].includes(method) ? "" : method === "Bank Transfer" ? "Bank transfer" : method);
+
 export interface ReplayOptions {
   /** Who did it. Someone whose role may not do it is replaced by a colleague whose role may. */
   ctxFor: (name: string, clock: string, needs: Permission) => Ctx;
   accountId: (name: string) => number;
+  /** The booking a supplier bill was bought for, when it was for one */
+  boughtFor?: (purchaseId: string) => string | undefined;
+  /** The app numbers the bookings in the order they are taken, in place of the prototype's own numbers */
+  numbered?: boolean;
+  /** The bill written in the venue's VAT bill book for an event completed on this day */
+  vatBill?: (date: string) => string;
 }
 
 /**
@@ -73,7 +92,16 @@ export async function replay(demo: DemoLogic, data: DemoData, tenant: DemoTenant
   type Step = { date: string; order: number; run: () => Promise<unknown> };
   const steps: Step[] = [];
   const add = (date: string, order: number, run: () => Promise<unknown>) => steps.push({ date, order, run });
-  const at = (date: string, hour = 11) => `${date}T${String(hour).padStart(2, "0")}:${String((steps.length * 7) % 60).padStart(2, "0")}:00+05:45`;
+  // Each step is entered a few minutes after the one before it, and nothing is entered later than now
+  const clock = { date: "", minute: 0, count: 0 };
+  const at = (date: string, hour = 11) => {
+    clock.count++;
+    let minute = hour * 60 + ((clock.count * 17) % 50);
+    if (date === clock.date && minute <= clock.minute) minute = clock.minute + 2 + (clock.count % 9);
+    clock.minute = Math.min(minute, date === todayNepal() ? minuteNow() : 24 * 60 - 1);
+    clock.date = date;
+    return `${date}T${pad(Math.floor(clock.minute / 60))}:${pad(clock.minute % 60)}:00+05:45`;
+  };
   const eventId = new Map<string, number>();
   const entryId = new Map<string, number>();
   const billId = new Map<string, { id: number; supplierId: number }>();
@@ -85,19 +113,23 @@ export async function replay(demo: DemoLogic, data: DemoData, tenant: DemoTenant
     return write(ctx, (tx) => setup.setOpening(tx, ctx, S.opening.parse({ balances: opening.map((a) => ({ accountId: o.accountId(a.name), amount: paisa(a.openingBalance) })) })));
   });
 
-  for (const b of mine(data.bookings)) {
+  for (const [n, b] of mine(data.bookings).entries()) {
     const t = demo.computeTotals(b, tenant.vatRegistered);
+    // a family that is still deciding keeps the date for a few days; a few of those holds have just run out
+    const keep = addDays(today, (n % 6) - 1);
+    const holdUntil = b.status !== "Unconfirmed" ? null : keep < b.date ? keep : addDays(b.date, -1);
     const hall = data.halls.find((h) => h.id === b.hallId);
     const made = b.createdAt < opened ? opened : b.createdAt;
-    const desk = tenant.id === "t1" ? "Sabina Gurung" : "Anish (Pokhara desk)";
+    const desk = tenant.id === "t1" ? "Sabina Gurung" : "Anish Baral";
     const manager = tenant.id === "t1" ? "Ram Bahadur Thapa" : "Sunita Poudel";
     add(made, 1, async () => {
       const ctx = o.ctxFor(desk, at(made), "events.manage");
       const e = await write(ctx, (tx) =>
         ev.createEvent(tx, ctx, S.eventCreate.parse({
-          bookingRef: b.id, eventRef: b.eventId, customerName: b.customer.name, customerPhone: b.customer.phone, eventType: b.eventType, eventDate: b.date, shift: b.shift, hall: hall?.name ?? "", guests: b.guests,
+          ...(o.numbered ? {} : { bookingRef: b.id, eventRef: b.eventId }), customerName: b.customer.name, customerPhone: b.customer.phone, eventType: b.eventType === "Corporate Dinner" ? "Corporate event" : b.eventType, eventDate: b.date, shift: b.shift, hall: hall?.name ?? "", guests: b.guests,
           hallAmount: paisa(t.hall), cateringAmount: paisa(t.menu), serviceAmount: paisa(t.services), discount: paisa(t.discount), vatAmount: paisa(t.vat),
-          status: b.status === "Unconfirmed" ? "tentative" : "confirmed", notes: b.notes,
+          menu: data.packages.find((p) => p.id === b.packageId)?.name ?? "", plateRate: paisa(b.packagePrice), services: b.services.map((s) => ({ name: s.name, amount: paisa(s.price) })),
+          status: holdUntil ? "tentative" : "confirmed", holdUntil, notes: b.notes,
         })),
       );
       eventId.set(b.id, e.id);
@@ -112,7 +144,7 @@ export async function replay(demo: DemoLogic, data: DemoData, tenant: DemoTenant
       add(date < made ? made : date, refund ? 5 : demo.isPreCompletion(p, b) ? 2 : 4, () => {
         const ctx = o.ctxFor(p.receivedBy, at(date, 13), refund ? "refunds" : "money.collect");
         const id = eventId.get(b.id)!;
-        if (!refund) return write(ctx, (tx) => ev.collect(tx, ctx, id, S.collect.parse({ amount: paisa(p.amount), accountId: o.accountId(account), date, method: p.method, reference: "", note: p.note, allowOver: true, opening: early })));
+        if (!refund) return write(ctx, (tx) => ev.collect(tx, ctx, id, S.collect.parse({ amount: paisa(p.amount), accountId: o.accountId(account), date, reference: paper(p.method), note: p.note, allowOver: true, opening: early })));
         if (b.status === "Completed") return write(ctx, (tx) => ev.creditNote(tx, ctx, id, S.creditNote.parse({ amount: paisa(p.amount), date, reason: p.note || "Refund after the event", refundFrom: o.accountId(account) })));
         return write(ctx, (tx) => ev.refund(tx, ctx, id, S.refund.parse({ amount: paisa(p.amount), date, reason: p.note || "Booking cancelled", accountId: o.accountId(account) })));
       });
@@ -120,7 +152,7 @@ export async function replay(demo: DemoLogic, data: DemoData, tenant: DemoTenant
     if (b.status === "Completed")
       add(b.date, 3, () => {
         const ctx = o.ctxFor(manager, at(b.date, 22), "events.manage");
-        return write(ctx, (tx) => ev.complete(tx, ctx, eventId.get(b.id)!, S.complete.parse({})));
+        return write(ctx, (tx) => ev.complete(tx, ctx, eventId.get(b.id)!, S.complete.parse({ billBookNo: o.vatBill?.(b.date) })));
       });
     if (b.status === "Cancelled") {
       const last = payments.map((p) => p.date).sort().at(-1);
@@ -138,7 +170,7 @@ export async function replay(demo: DemoLogic, data: DemoData, tenant: DemoTenant
   for (const p of mine(data.purchases))
     add(p.date, 1, async () => {
       const ctx = o.ctxFor(p.createdBy, at(p.date), "books.post");
-      const r = await write(ctx, (tx) => bills.createBill(tx, ctx, S.bill.parse({ supplier: { name: p.supplier, phone: p.supplierPhone ?? "" }, billNo: p.billNo, billDate: p.date, dueDate: p.dueDate, lines: [{ accountId: o.accountId(p.category), description: p.items, net: paisa(p.amount) }] })));
+      const r = await write(ctx, (tx) => bills.createBill(tx, ctx, S.bill.parse({ supplier: { name: p.supplier, phone: p.supplierPhone ?? "" }, billNo: p.billNo, billDate: p.date, dueDate: p.dueDate, eventId: eventId.get(o.boughtFor?.(p.id) ?? ""), lines: [{ accountId: o.accountId(p.category), description: p.items, net: paisa(p.amount) }] })));
       const s = await write(ctx, (tx) => tx.one<{ supplier_id: number }>(sql`select supplier_id from bills where id = ${r.billId}`));
       billId.set(p.id, { id: r.billId, supplierId: s.supplier_id });
       entryId.set(p.id, r.id);

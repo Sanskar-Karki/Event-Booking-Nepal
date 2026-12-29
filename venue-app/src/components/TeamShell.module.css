@@ -1,0 +1,5 @@
+.bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 56px; padding: 0 max(32px, (100% - 1240px) / 2 + 32px); background: var(--surface); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; font-weight: 500; }
+.brand :global(.muted) { font-weight: 400; }
+.me { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 14px; }
+@media (max-width: 899px) { .bar { padding: 0 16px; } }

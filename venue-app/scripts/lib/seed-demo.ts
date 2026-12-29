@@ -1,17 +1,22 @@
 import { hashPassword } from "../../src/server/core/auth";
-import { anonymous, read, sql, write, type Ctx } from "../../src/server/core/db";
+import { anonymous, read, sql, write, type Ctx, type Tx } from "../../src/server/core/db";
 import * as bills from "../../src/server/modules/accounts/bills";
 import { ensurePeriod } from "../../src/server/core/ledger";
 import * as books from "../../src/server/modules/accounts/lists";
 import * as money from "../../src/server/modules/accounts/money";
 import * as periods from "../../src/server/modules/accounts/periods";
 import * as reports from "../../src/server/modules/accounts/reports";
+import * as calendar from "../../src/server/modules/booking/calendar";
+import * as halls from "../../src/server/modules/booking/halls";
 import * as ev from "../../src/server/core/events";
 import { createChart } from "../../src/server/core/setup";
-import { addDays, todayNepal } from "../../src/shared/dates";
+import { addDays, bsToISO, daysBetween, formatBS, toBS, todayNepal } from "../../src/shared/dates";
+import { rs } from "../../src/shared/money";
 import { roleCan, type Permission, type Role } from "../../src/shared/permissions";
 import * as S from "../../src/shared/schemas";
-import { demoExists, loadDemo, paisa, replay } from "./demo";
+import { halvesOf, readShift } from "../../src/shared/slots";
+import { SAAIT_DATES } from "../sample/saait";
+import { demoExists, loadDemo, paisa, paper, replay, type DemoData, type DemoLogic, type DemoTenant } from "./demo";
 
 export const DEMO_PASSWORD = "mandap-demo";
 
@@ -22,8 +27,26 @@ const PEOPLE: { name: string; phone: string; venues: Record<string, Role> }[] = 
   { name: "Bishnu Adhikari", phone: "9851000004", venues: { t1: "Accountant", t2: "Accountant" } },
   { name: "Dil Kumar Rai", phone: "9851000005", venues: { t1: "Kitchen" } },
   { name: "Sunita Poudel", phone: "9856000006", venues: { t2: "Manager" } },
-  { name: "Anish (Pokhara desk)", phone: "9856000007", venues: { t2: "Front desk" } },
+  { name: "Anish Baral", phone: "9856000007", venues: { t2: "Front desk" } },
 ];
+
+/** On the team that runs the service */
+const TEAM = { name: "Nisha Tamang", phone: "9800000001" };
+/** Venues with nothing in them yet, in each state the team's list can show. Days are counted from today. */
+const SMALL: { name: string; city: string; owner: string; phone: string; opened: number; plan: "trial" | "paid"; until: number; paused?: string }[] = [
+  { name: "Riverside Garden", city: "Bharatpur", owner: "Anita Chaudhary", phone: "9800000014", opened: -80, plan: "paid", until: 90, paused: "Closed for repairs until Falgun, asked us to stop" },
+  { name: "Janaki Vivah Griha", city: "Janakpur", owner: "Rajesh Yadav", phone: "9800000013", opened: -34, plan: "trial", until: -4 },
+  { name: "Sunaulo Party Palace", city: "Butwal", owner: "Dipak Thapa", phone: "9800000012", opened: -25, plan: "trial", until: 5 },
+  { name: "Lotus Banquet", city: "Lalitpur", owner: "Maya Maharjan", phone: "9800000011", opened: -3, plan: "trial", until: 27 },
+];
+
+const FOOD = ["Kalimati Traders", "Bhatbhateni Wholesale", "Himalayan Meat Suppliers", "Dairy Development Corp."];
+/** Only for the suppliers that are made up: the tax number of a real company is not ours to invent */
+const SUPPLIER: Record<string, { pan: string; address: string }> = {
+  "Kalimati Traders": { pan: "300000011", address: "Kalimati, Kathmandu" },
+  "Himalayan Meat Suppliers": { pan: "300000022", address: "Bishnumati, Kathmandu" },
+  "Shree Cleaning Mart": { pan: "300000033", address: "Teku, Kathmandu" },
+};
 
 export async function seedDemo(log: (s: string) => void = console.log) {
   const has = await anonymous((tx) => tx.one<{ n: number }>(sql`select count(*) as n from tenants`));
@@ -37,12 +60,13 @@ export async function seedDemo(log: (s: string) => void = console.log) {
   const users = new Map<string, number>();
   await anonymous(async (tx) => {
     for (const p of PEOPLE) users.set(p.name, (await tx.one<{ id: number }>(sql`insert into users (name, phone, password_hash) values (${p.name}, ${p.phone}, ${hash}) returning id`)).id);
+    await tx.run(sql`with u as (insert into users (name, phone, password_hash) values (${TEAM.name}, ${TEAM.phone}, ${hash}) returning id) insert into service_staff (user_id) select id from u`);
   });
 
   for (const t of demo.TENANTS) {
     const tenantId = await anonymous(async (tx) => {
-      const { id } = await tx.one<{ id: number }>(sql`insert into tenants (slug, name, address, city, phone, pan, vat_registered, purchase_policy, books_open_date)
-        values (${t.slug}, ${t.name}, ${t.address}, ${t.city}, ${t.phone}, ${t.pan}, ${t.vatRegistered}, ${t.purchasePolicy}, ${t.booksOpenedAt}) returning id`);
+      const { id } = await tx.one<{ id: number }>(sql`insert into tenants (slug, name, address, city, phone, pan, vat_registered, purchase_policy, books_open_date, created_at)
+        values (${t.slug}, ${t.name}, ${t.address}, ${t.city}, ${t.phone}, ${t.pan}, ${t.vatRegistered}, ${t.purchasePolicy}, ${t.booksOpenedAt}, ${`${t.booksOpenedAt}T08:00:00+05:45`}) returning id`);
       await createChart(tx, id, { bank: "Bank – NIC Asia" });
       for (const p of PEOPLE) if (p.venues[t.id]) await tx.run(sql`insert into memberships (tenant_id, user_id, role) values (${id}, ${users.get(p.name)!}, ${p.venues[t.id]})`);
       return id;
@@ -64,10 +88,23 @@ export async function seedDemo(log: (s: string) => void = console.log) {
     await write(now, (tx) => ensurePeriod(tx, now, today));
     const months = (await read(now, (tx) => tx.many<{ id: number; label: string; start_date: string; end_date: string }>(sql`select id, label, start_date, end_date from periods where tenant_id = ${tenantId} and start_date <= ${today} order by start_date`)));
 
-    const r = await replay(demo, data, t, today, { ctxFor, accountId: acc });
+    await whatTheySell(ctxFor("Krishna Shrestha", `${t.booksOpenedAt}T09:00:00+05:45`, "settings.manage"), demo, data, t);
+    // the suppliers this venue already knows on its first day
+    const books1 = ctxFor("Bishnu Adhikari", `${t.booksOpenedAt}T09:30:00+05:45`, "books.post");
+    const suppliers = new Map(data.purchases.filter((p) => p.tenantId === t.id).map((p) => [p.supplier, p.supplierPhone ?? ""]));
+    for (const [name, phone] of suppliers) await write(books1, (tx) => bills.saveSupplier(tx, books1, S.supplier.parse({ name, phone, ...SUPPLIER[name] })));
+
+    // the venue's own VAT bill book. For the newest event nobody has written the bill yet.
+    let lastBill = 4400;
+    const vatBill = (date: string) => (t.vatRegistered && date < addDays(today, -4) ? String(++lastBill) : "");
+    const boughtFor = kitchenBills(data, t);
+    const r = await replay(demo, data, t, today, { ctxFor, accountId: acc, boughtFor, numbered: true, vatBill });
 
     // What a running venue also has every month, which the prototype did not cover
     const big = t.id === "t1";
+    // it paid for the service before its trial was over. The amount is only a sample
+    const [paidOn, until] = [addDays(t.booksOpenedAt, 26), addDays(today, big ? 200 : 150)];
+    r.add(paidOn, 1, () => anonymous((tx) => paid(tx, tenantId, { paidOn, until, amount: paisa(10000), at: r.at(paidOn, 12) })));
     const accountant = "Bishnu Adhikari";
     const as = (date: string, hour = 11) => ctxFor(accountant, r.at(date, hour), "books.post");
     for (const [i, m] of months.entries()) {
@@ -97,7 +134,27 @@ export async function seedDemo(log: (s: string) => void = console.log) {
         await write(ctx, (tx) => money.taxPayment(tx, ctx, S.taxPayment.parse({ kind: "tds", date: after(18), accountId: acc("Bank – NIC Asia"), amount: paisa(tds), reference: `TDS ${m.label}` })));
       });
     }
-    await history({ big, today, months, replay: r, ctxFor, acc, vat: t.vatRegistered, accountant, laterDeposits: (day) => data.transfers.filter((x) => x.tenantId === t.id && x.from === "Main Cash" && x.date >= day).reduce((a, x) => a + paisa(x.amount), 0) });
+    // what this month's events cost: the food, where the sample records have no bill for it, then the waiters, and the decorator when the family asked for one
+    const fed = new Set(data.purchases.map((p) => boughtFor(p.id)));
+    for (const [i, b] of data.bookings.filter((x) => x.tenantId === t.id && x.status === "Completed").entries()) {
+      const food = Math.round((b.guests * b.packagePrice * 0.34) / 500) * 500;
+      const bought = addDays(b.date, -1);
+      if (food && !fed.has(b.id))
+        r.add(bought, 1, () => {
+          const ctx = as(bought, 8);
+          return write(ctx, (tx) => bills.createBill(tx, ctx, S.bill.parse({ supplier: { name: FOOD[i % FOOD.length] }, billNo: `${FOOD[i % FOOD.length].slice(0, 3).toUpperCase()}-2083-${1500 + i * 7}`, billDate: bought, dueDate: addDays(bought, 30), eventId: r.eventId.get(b.id), lines: [{ accountId: acc("Food & Ingredients"), description: `Food for ${b.customer.name}'s ${b.eventType.toLowerCase()} (${b.guests} guests)`, net: paisa(food) }] })));
+        });
+      const pay = (account: string, description: string, amount: number, payee: string) =>
+        r.add(b.date, 2.5, () => {
+          const ctx = as(b.date, 21);
+          return write(ctx, (tx) => money.expense(tx, ctx, S.expense.parse({ date: b.date, accountId: acc("Bank – NIC Asia"), payee, eventId: r.eventId.get(b.id), lines: [{ accountId: acc(account), description, net: paisa(amount) }] })));
+        });
+      const whose = `${b.customer.name}'s ${b.eventType.toLowerCase()}`;
+      pay("Daily Wages", `Waiters and helpers, ${whose}`, Math.round((b.guests * 80) / 500) * 500, `Event staff (${Math.round(b.guests / 20)} people)`);
+      const decor = b.services.find((x) => x.name === "Decoration");
+      if (decor) pay("Decoration & Services", `Flowers and stage, ${whose}`, Math.round((decor.price * 0.6) / 500) * 500, "Rangoli Decor");
+    }
+    await history({ big, today, months, replay: r, ctxFor, acc, vat: t.vatRegistered, accountant, vatBill, place: freePlaces(data, t), laterDeposits: (day) => data.transfers.filter((x) => x.tenantId === t.id && x.from === "Main Cash" && x.date >= day).reduce((a, x) => a + paisa(x.amount), 0) });
     // Older months are closed, last month is with the accountant for review, this month is open
     for (const [i, m] of months.entries()) {
       const left = months.length - 1 - i;
@@ -106,7 +163,7 @@ export async function seedDemo(log: (s: string) => void = console.log) {
       const set = (name: string, n: number, h: number, action: "review" | "close" | "reopen", reason = "") => {
         const day = addDays(m.end_date, n) > today ? today : addDays(m.end_date, n);
         r.add(day, 9 + h / 100, async () => {
-          const ctx = ctxFor(name, `${day}T${h}:20:00+05:45`, action === "reopen" ? "month.reopen" : "month.close");
+          const ctx = ctxFor(name, r.at(day, h), action === "reopen" ? "month.reopen" : "month.close");
           await write(ctx, (tx) => periods.setPeriod(tx, ctx, m.id, action, reason));
         });
       };
@@ -124,6 +181,77 @@ export async function seedDemo(log: (s: string) => void = console.log) {
     if (!h.ok) throw new Error(`Sample data did not reconcile: ${h.checks.filter((c) => !c.ok).map((c) => c.title).join(", ")}`);
     log(`Sample data: ${t.name}, ${steps} steps entered, ${h.entries} transactions posted, all checks passed.`);
   }
+  for (const v of SMALL) await anonymous((tx) => smallVenue(tx, v, today, hash));
+  log(`Sample data: ${SMALL.length} venues that have just started.`);
+}
+
+/** What the team did for a venue is written down for the team and, as here, in the venue's own activity */
+async function byTheTeam(tx: Tx, tenantId: number, at: string, action: string, summary: string) {
+  await tx.run(sql`insert into service_log (at, user_name, tenant_id, action, summary) values (${at}, ${TEAM.name}, ${tenantId}, ${action}, ${summary})`);
+  await tx.run(sql`insert into audit_log (at, tenant_id, user_name, role, action, summary, entity, entity_id) values (${at}, ${tenantId}, ${TEAM.name}, 'Service', ${action}, ${summary}, 'venue', ${tenantId})`);
+}
+async function paid(tx: Tx, tenantId: number, p: { paidOn: string; until: string; amount: number; at: string }) {
+  await tx.run(sql`update tenants set plan = 'paid', plan_until = ${p.until} where id = ${tenantId}`);
+  await tx.run(sql`insert into plan_payments (tenant_id, paid_on, amount, covers_until, note, created_by_name, created_at) values (${tenantId}, ${p.paidOn}, ${p.amount}, ${p.until}, 'eSewa', ${TEAM.name}, ${p.at})`);
+  await byTheTeam(tx, tenantId, p.at, "Recorded a payment", `${rs(p.amount)} on ${formatBS(p.paidOn)}, until ${formatBS(p.until)}`);
+}
+async function smallVenue(tx: Tx, v: (typeof SMALL)[number], today: string, hash: string) {
+  const [opened, until] = [addDays(today, v.opened), addDays(today, v.until)];
+  const start = toBS(opened);
+  const { id } = await tx.one<{ id: number }>(sql`insert into tenants (slug, name, city, books_open_date, plan, plan_until, created_at)
+    values (${v.name.toLowerCase().replaceAll(" ", "-")}, ${v.name}, ${v.city}, ${bsToISO(start.year, start.month, 1)}, ${v.plan}, ${until}, ${`${opened}T10:20:00+05:45`}) returning id`);
+  await createChart(tx, id);
+  await tx.run(sql`with u as (insert into users (name, phone, password_hash) values (${v.owner}, ${v.phone}, ${hash}) returning id) insert into memberships (tenant_id, user_id, role) select ${id}, id, 'Owner' from u`);
+  if (v.plan === "paid") await paid(tx, id, { paidOn: addDays(opened, 20), until, amount: paisa(10000), at: `${addDays(opened, 20)}T14:10:00+05:45` });
+  if (!v.paused) return;
+  const at = `${addDays(today, -10)}T16:00:00+05:45`;
+  await tx.run(sql`update tenants set paused_at = ${at} where id = ${id}`);
+  await byTheTeam(tx, id, at, "Paused", v.paused);
+}
+
+const KIND: Record<string, string> = { "Open Garden": "Open garden", Standard: "Small hall" };
+
+/** The venue's halls, menus, services, rules and wedding dates */
+async function whatTheySell(ctx: Ctx, demo: DemoLogic, data: DemoData, t: DemoTenant) {
+  const mine = <T extends { tenantId: string }>(x: T[]) => x.filter((y) => y.tenantId === t.id);
+  const dish = (id: string) => demo.MENU_ITEMS.find((m) => m.id === id)!.name;
+  await write(ctx, async (tx) => {
+    for (const h of mine(data.halls))
+      await halls.saveHall(tx, ctx, S.hall.parse({ name: h.name, kind: KIND[h.type] ?? "Banquet hall", capacity: h.capacity, morning: paisa(h.charges.Morning), evening: paisa(h.charges.Evening), wholeDay: paisa(h.charges["Whole Day"]) }));
+    for (const p of mine(data.packages)) await halls.savePrice(tx, ctx, S.priceItem.parse({ kind: "menu", name: p.name, price: paisa(p.price), details: p.itemIds.map(dish).join(", ") }));
+    for (const s of mine(data.services)) await halls.savePrice(tx, ctx, S.priceItem.parse({ kind: "service", name: s.name, price: paisa(s.price), details: s.description }));
+    await halls.saveRules(tx, ctx, S.bookingRules.parse({ weddingExtraBp: t.saaitPremiumPct * 100, advanceBp: t.advancePct * 100, holdDays: 5 }));
+    for (const day of SAAIT_DATES) if (day >= t.booksOpenedAt) await calendar.markDay(tx, ctx, { day, wedding: true, note: "" });
+  });
+}
+
+/** Each food bill in the sample records was bought for the next event that had none yet */
+function kitchenBills(data: DemoData, t: DemoTenant): (purchaseId: string) => string | undefined {
+  const done = data.bookings.filter((b) => b.tenantId === t.id && b.status === "Completed").sort((a, b) => a.date.localeCompare(b.date));
+  const bills = new Map<string, string>();
+  for (const p of data.purchases.filter((x) => x.tenantId === t.id && x.category === "Food & Ingredients" && !x.reversal).sort((a, b) => a.date.localeCompare(b.date))) {
+    const i = done.findIndex((b) => b.date >= p.date && daysBetween(p.date, b.date) <= 12);
+    if (i >= 0) bills.set(p.id, done.splice(i, 1)[0].id);
+  }
+  return (id) => bills.get(id);
+}
+
+/** Finds a hall big enough and still free, around the bookings the sample records will add later */
+function freePlaces(data: DemoData, t: DemoTenant) {
+  const mine = data.halls.filter((h) => h.tenantId === t.id);
+  const taken = new Set(data.bookings.filter((b) => b.tenantId === t.id).flatMap((b) => halvesOf(readShift(b.shift)).map((h) => `${b.hallId}|${b.date}|${h}`)));
+  return (date: string, guests: number, turn: number) => {
+    const big = mine.filter((h) => h.capacity >= guests).sort((a, b) => a.capacity - b.capacity);
+    // a small family party does not fill a lawn, unless there is nothing smaller
+    const fits = big.filter((h, i) => i === 0 || h.capacity <= Math.max(300, guests * 4));
+    for (const shift of turn % 4 === 3 ? (["Morning", "Evening"] as const) : (["Evening", "Morning"] as const))
+      for (let i = 0; i < fits.length; i++) {
+        const h = fits[(i + turn) % fits.length];
+        const key = `${h.id}|${date}|${shift}`;
+        if (!taken.has(key)) return taken.add(key), { hall: h.name, shift };
+      }
+    return { hall: "", shift: "Evening" };
+  };
 }
 
 interface HistoryArgs {
@@ -134,24 +262,24 @@ interface HistoryArgs {
   ctxFor: (name: string, clock: string, needs: Permission) => Ctx;
   acc: (name: string) => number;
   vat: boolean;
+  vatBill: (date: string) => string;
   accountant: string;
+  place: ReturnType<typeof freePlaces>;
   /** Cash the prototype's own records will bank later, so it must still be in the box */
   laterDeposits: (day: string) => number;
 }
 
 /** Events from the earlier months, with what they cost. Wedding season starts in Mangsir, so the months build up to it. */
-async function history({ big, today, months, replay: r, ctxFor, acc, vat, accountant, laterDeposits }: HistoryArgs) {
+async function history({ big, today, months, replay: r, ctxFor, acc, vat, vatBill, accountant, place, laterDeposits }: HistoryArgs) {
   let n = big ? 7 : 1234;
   const rnd = () => ((n = (n * 48271) % 2147483647) / 2147483647);
   const between = (a: number, b: number, step = 1) => Math.round((a + rnd() * (b - a)) / step) * step;
   const pick = <T,>(x: T[]) => x[Math.floor(rnd() * x.length)];
   const FIRST = ["Aarav", "Sushma", "Prabin", "Nisha", "Dipesh", "Kabita", "Manoj", "Rojina", "Santosh", "Anjali", "Bibek", "Sarita", "Roshan", "Puja", "Kiran", "Laxmi"];
   const LAST = ["Maharjan", "Karki", "Tamang", "Basnet", "Shrestha", "Poudel", "Magar", "Khadka", "Dangol", "Acharya", "Lama", "Bhandari"];
-  const HALLS = big ? ["Royal Hall", "Crystal Hall", "Garden Pavilion"] : ["Lakeside Hall", "Fewa Garden"];
-  const FOOD = ["Kalimati Traders", "Bhatbhateni Wholesale", "Himalayan Meat Suppliers", "Dairy Development Corp."];
-  const desk = big ? "Sabina Gurung" : "Anish (Pokhara desk)";
+  const desk = big ? "Sabina Gurung" : "Anish Baral";
   const manager = big ? "Ram Bahadur Thapa" : "Sunita Poudel";
-  const perMonth = big ? [3, 4, 7, 8] : [2, 3, 4, 5];
+  const perMonth = big ? [3, 4, 7, 8, 6] : [2, 3, 4, 5, 4];
   let no = 0;
 
   const event = (date: string, o: { type?: string; state?: "done" | "waiting" | "cancelled"; due?: number; complaint?: boolean }) => {
@@ -169,17 +297,20 @@ async function history({ big, today, months, replay: r, ctxFor, acc, vat, accoun
     const opened = months[0].start_date;
     let made = addDays(date, -between(18, 55));
     if (made < opened) made = opened;
-    const ref = `BK-2083-${String(9000 + seq)}`;
+    const where = place(date, guests, seq);
+    const rate = catering / guests;
+    const menu = rate <= 1300 ? "Gold" : rate <= 1650 ? "Diamond" : "Platinum";
     let id = 0;
     r.add(made, 1, async () => {
       const ctx = ctxFor(desk, r.at(made, 12), "events.manage");
-      id = (await write(ctx, (tx) => ev.createEvent(tx, ctx, S.eventCreate.parse({ bookingRef: ref, customerName: name, customerPhone: `98${between(41000000, 69999999)}`, eventType: type, eventDate: date, shift: pick(["Morning", "Evening"]), hall: pick(HALLS), guests, hallAmount: paisa(hall), cateringAmount: paisa(catering), serviceAmount: paisa(service), discount: paisa(discount) })))).id;
+      id = (await write(ctx, (tx) => ev.createEvent(tx, ctx, S.eventCreate.parse({ customerName: name, customerPhone: `98${between(41000000, 69999999)}`, eventType: type, eventDate: date, ...where, guests, hallAmount: paisa(hall), menu, plateRate: paisa(rate), cateringAmount: paisa(catering),
+        services: service ? [{ name: "Decoration and sound", amount: paisa(service) }] : [], serviceAmount: paisa(service), discount: paisa(discount) })))).id;
     });
     const take = (on: string, amount: number, order: number) => {
       const [method, account] = pick([["Cash", "Main Cash"], ["Cash", "Main Cash"], ["Fonepay QR", "Bank – NIC Asia"], ["Bank Transfer", "Bank – NIC Asia"], ["Cheque", "Bank – NIC Asia"], ["eSewa", "eSewa Wallet"], ["Khalti", "Khalti Wallet"]]);
       r.add(on, order, () => {
         const ctx = ctxFor(desk, r.at(on, 14), "money.collect");
-        return write(ctx, (tx) => ev.collect(tx, ctx, id, S.collect.parse({ amount: paisa(amount), accountId: acc(account), date: on, method })));
+        return write(ctx, (tx) => ev.collect(tx, ctx, id, S.collect.parse({ amount: paisa(amount), accountId: acc(account), date: on, reference: paper(method) })));
       });
       return amount;
     };
@@ -201,7 +332,7 @@ async function history({ big, today, months, replay: r, ctxFor, acc, vat, accoun
     if (o.state === "waiting") return;
     r.add(date, 3, () => {
       const ctx = ctxFor(manager, r.at(date, 22), "events.manage");
-      return write(ctx, (tx) => ev.complete(tx, ctx, id, S.complete.parse({})));
+      return write(ctx, (tx) => ev.complete(tx, ctx, id, S.complete.parse({ billBookNo: vatBill(date) })));
     });
     const rest = total - paid - (o.due ?? 0);
     if (rest > 0) take(addDays(date, between(0, 6)), rest, 4);
@@ -218,7 +349,7 @@ async function history({ big, today, months, replay: r, ctxFor, acc, vat, accoun
     const supplier = pick(FOOD);
     r.add(bought, 1, async () => {
       const ctx = ctxFor(accountant, r.at(bought, 8), "books.post");
-      const b = await write(ctx, (tx) => bills.createBill(tx, ctx, S.bill.parse({ supplier: { name: supplier }, billNo: `${supplier.slice(0, 3).toUpperCase()}-${2083}-${2000 + seq * 3}`, billDate: bought, dueDate: addDays(bought, 30), lines: [{ accountId: acc("Food & Ingredients"), description: `Food for ${name}'s ${type.toLowerCase()} (${guests} guests)`, net: paisa(food) }] })));
+      const b = await write(ctx, (tx) => bills.createBill(tx, ctx, S.bill.parse({ supplier: { name: supplier }, billNo: `${supplier.slice(0, 3).toUpperCase()}-${2083}-${2000 + seq * 3}`, billDate: bought, dueDate: addDays(bought, 30), eventId: id, lines: [{ accountId: acc("Food & Ingredients"), description: `Food for ${name}'s ${type.toLowerCase()} (${guests} guests)`, net: paisa(food) }] })));
       bill = b.billId;
     });
     let bill = 0;
@@ -231,8 +362,13 @@ async function history({ big, today, months, replay: r, ctxFor, acc, vat, accoun
     const wages = Math.round((guests * 75) / 500) * 500;
     r.add(date, 2, () => {
       const ctx = ctxFor(accountant, r.at(date, 21), "books.post");
-      return write(ctx, (tx) => money.expense(tx, ctx, S.expense.parse({ date, accountId: acc("Main Cash"), payee: `Event staff (${Math.round(guests / 20)} people)`, lines: [{ accountId: acc("Daily Wages"), description: `Waiters and helpers, ${name}'s ${type.toLowerCase()}`, net: paisa(wages) }] })));
+      return write(ctx, (tx) => money.expense(tx, ctx, S.expense.parse({ date, accountId: acc("Main Cash"), payee: `Event staff (${Math.round(guests / 20)} people)`, eventId: id, lines: [{ accountId: acc("Daily Wages"), description: `Waiters and helpers, ${name}'s ${type.toLowerCase()}`, net: paisa(wages) }] })));
     });
+    if (service)
+      r.add(date, 2.5, () => {
+        const ctx = ctxFor(accountant, r.at(date, 21), "books.post");
+        return write(ctx, (tx) => money.expense(tx, ctx, S.expense.parse({ date, accountId: acc("Bank – NIC Asia"), payee: "Rangoli Decor", eventId: id, lines: [{ accountId: acc("Decoration & Services"), description: `Flowers, stage and sound, ${name}'s ${type.toLowerCase()}`, net: paisa(Math.round((service * 0.6) / 500) * 500) }] })));
+      });
   };
 
   for (const [i, count] of perMonth.entries()) {

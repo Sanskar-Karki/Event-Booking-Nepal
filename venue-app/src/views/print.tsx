@@ -5,9 +5,10 @@ import { flushSync } from "react-dom";
 import { Printer } from "lucide-react";
 import { Failed, Loading } from "@/components/kit";
 import { useGet, useSave } from "@/lib/api";
+import { formatAD, formatBS, fullAddress, rs } from "@/lib/format";
 import type { EntryDetail, EventDetail, VenueInfo } from "@/lib/types";
-import { formatAD, formatBS } from "@/shared/dates";
-import { amt, inWords, rs } from "@/shared/money";
+import { todayNepal } from "@/shared/dates";
+import { amt, inWords } from "@/shared/money";
 import { Button } from "@/ui/button";
 import css from "./print.module.css";
 
@@ -51,7 +52,7 @@ export function PrintView({ id }: { id: string }) {
   const eventId = q.data?.entry.event_id;
   const ev = useGet<EventDetail>(eventId ? `/events/${eventId}` : null).data;
   const v = useGet<VenueInfo>("/venue").data?.venue;
-  if (q.error) return <div className={css.pad}><Failed error={q.error} retry={() => void q.refetch()} /></div>;
+  if (q.error) return <main className={css.pad}><Failed title="Print" error={q.error} retry={() => void q.refetch()} back={{ href: "/", label: "Go to Home" }} /></main>;
   if (!q.data || !v || (eventId && !ev)) return <div className={css.wait}><Loading rows={5} /></div>;
   const { entry: e } = q.data;
   const doc = ev?.documents.find((d) => d.entry_id === e.id);
@@ -70,15 +71,15 @@ export function PrintView({ id }: { id: string }) {
       <div className={`no-print ${css.bar}`}>
         <Button variant="primary" icon={<Printer size={16} />} onClick={() => void printNow()}>{n === 0 ? "Print" : `Print copy ${n}`}</Button>
       </div>
-      <div className={css.paper}>
+      <main className={css.paper}>
         <div className={css.head}>
           <div>
             <p className="h3">{v.name}</p>
-            <p className="text-sm muted">{v.address.includes(v.city) ? v.address : [v.address, v.city].filter(Boolean).join(", ")}</p>
+            <p className="text-sm muted">{fullAddress(v)}</p>
             <p className="text-sm muted">{[v.phone, v.pan && `PAN ${v.pan}`].filter(Boolean).join(" · ")}</p>
           </div>
           <div className="right">
-            <p className="h3">{title}</p>
+            <h1 className="h3">{title}</h1>
             <p className="text-sm strong">{n === 0 ? "Original" : `Copy of original (${n})`}</p>
             <p className="caption">Not a tax invoice</p>
             <p className="text-sm num">{doc?.number ?? e.number}</p>
@@ -101,14 +102,14 @@ export function PrintView({ id }: { id: string }) {
         </table>
         <p className="text-sm muted mt-8">{inWords(total)}</p>
         <p className="text-sm muted mt-16">
-          {[e.method && `${refund ? "Paid" : "Received"} by ${e.method}`, e.reference && e.reference !== E?.booking_ref && `ref. ${e.reference}`, e.bill_book_no && `VAT bill no. ${e.bill_book_no} (from the venue's bill book)`, E && E.status !== "cancelled" && (left > 0 ? `${rs(left)} left to pay today` : "Nothing left to pay")].filter(Boolean).join(" · ")}
+          {[e.method && `${refund ? "Paid" : "Received"} by ${e.method}`, e.reference && e.reference !== E?.booking_ref && `ref. ${e.reference}`, e.bill_book_no && `VAT bill no. ${e.bill_book_no} (from the venue's bill book)`, E && E.status !== "cancelled" && (left > 0 ? `Left to pay as of ${formatBS(todayNepal())}: ${rs(left)}` : "Nothing left to pay")].filter(Boolean).join(" · ")}
         </p>
         <div className={`flex justify-between text-xs muted ${css.sign}`}>
           <div className={css.signLine}>Customer</div>
           <div className={`right ${css.signLine}`}>{e.created_by_name}</div>
         </div>
         {v.vat_registered && <p className={`caption ${css.vat}`}>{doc ? "This is a statement of the amount." : "This receipt records money received."} The VAT bill is issued from the venue&apos;s approved bill book or billing software.</p>}
-      </div>
+      </main>
     </div>
   );
 }

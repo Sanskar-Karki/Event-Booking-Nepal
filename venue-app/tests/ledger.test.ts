@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ago, balances, code, makeEvent, opened, R, today, venue, type Venue } from "./helpers";
+import { addDays } from "@/shared/dates";
 import { read, sql, write } from "@/server/core/db";
 import * as bills from "@/server/modules/accounts/bills";
 import * as ev from "@/server/core/events";
@@ -272,6 +273,23 @@ describe("closing a month", () => {
     expect(await act("Owner", "reopen")).toBe("REASON_NEEDED");
     expect(await act("Owner", "reopen", "Forgot a bill")).toBe("OK");
     expect(await post()).toBe("OK");
+  });
+  it("before closing, counts what is really past: not the events and bills still to come this month", async () => {
+    const v = await venue();
+    await w(v, (tx) => money.transfer(tx, v.ctx, S.transfer.parse({ date: today, fromId: v.acc("Bank Account"), toId: v.acc("Main Cash"), amount: 100 })));
+    const now = await read(v.ctx, (tx) => reports.periodFor(tx, v.ctx, today));
+    const open = async () => Object.fromEntries((await read(v.ctx, (tx) => periods.checklist(tx, v.ctx, now.id))).map((c) => [c.key, c.count]));
+    await makeEvent(v, { eventDate: today });
+    await makeEvent(v, { eventDate: now.end_date, status: "tentative" });
+    await newBill(v, 500, { billDate: now.start_date, dueDate: today });
+    await newBill(v, 500, { billDate: now.start_date, dueDate: now.end_date });
+    expect(await open()).toEqual({ balanced: 0, events: 0, cash: 0, bills: 0 });
+    // the month before is over, so everything left open in it counts
+    const gone = await read(v.ctx, (tx) => reports.periodFor(tx, v.ctx, addDays(now.start_date, -1)));
+    await makeEvent(v, { eventDate: gone.end_date });
+    await newBill(v, 500, { billDate: gone.start_date, dueDate: gone.end_date });
+    const before = Object.fromEntries((await read(v.ctx, (tx) => periods.checklist(tx, v.ctx, gone.id))).map((c) => [c.key, c.count]));
+    expect(before).toEqual({ balanced: 0, events: 1, cash: 0, bills: 1 });
   });
 });
 

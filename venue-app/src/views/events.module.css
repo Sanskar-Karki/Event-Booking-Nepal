@@ -1,20 +1,31 @@
-/* Filters on one line from 900px, stacked above that */
-.bar { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; justify-content: space-between; }
-@media (min-width: 900px) {
-  .bar { flex-direction: row; align-items: center; }
-}
-
 /* one event: two columns from 1200px */
 .layout { display: grid; gap: 16px; align-items: start; }
 @media (min-width: 1200px) {
   .layout { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
 }
-/* the outlined button that holds only the three dots */
-.square:global(.btn) { padding-inline: 10px; }
-.figures { margin-bottom: 14px; }
-.note { margin-top: 14px; }
-.body { padding: 0 16px 10px; }
+.family { --room: 196px; }
+.hallCell { --room: 110px; }
+.until { padding-left: 13px; }
+
+/* where and when, the first thing anyone asks */
+.place { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; margin: 0; padding: 16px; }
+.place dt { font-size: 13px; color: var(--text-2); }
+.place dd { margin: 0; }
+.place dd:nth-of-type(1) { font-size: 16px; font-weight: 500; line-height: 1.4; }
+@media (min-width: 600px) { .place { grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); } }
+/* the marigold of the calendar's wedding dates */
+.wedding { margin-left: 8px; padding: 1px 6px; border-radius: 4px; background: var(--wedding); color: var(--wedding-ink); font-size: 12px; white-space: nowrap; }
+.tight { color: var(--accent-ink); }
+.money { padding: 16px; border-top: 1px solid var(--hair); }
+.hold { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-bottom: 16px; padding: 12px 16px; border: 1.5px dashed var(--held-line); box-shadow: none; }
+.holdActions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 599px) { .hold > :first-child { flex-basis: 100%; } .holdActions { width: 100%; } .holdActions > * { flex: 1; } }
+
+.how { display: block; }
+.figures { margin-bottom: 16px; }
+.note { margin-top: 16px; }
+.body { padding: 0 16px 12px; }
 .rule { border-top: 1px solid var(--hair); margin-block: 4px; }
 .notes { padding-top: 6px; white-space: pre-wrap; }
-.history { padding: 0 16px 14px; }
+.history { padding: 0 16px 16px; }
 .reversed { text-decoration: line-through; }

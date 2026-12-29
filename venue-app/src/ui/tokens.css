@@ -3,9 +3,10 @@
  * The public site (landing-page/app/globals.css) keeps its own colours.
  *
  * Rules on top of the palette:
- * - The chrome is cream and warm grey. The blue accent is for the main action only.
+ * - The chrome is cream and warm grey. The blue accent is for the main action, and as a tint for a hall that is taken.
  * - Red only means money that is late. Green means money received or a check that passed.
- * - "Waiting" is a hollow ring, never a filled dot, so it cannot be mistaken for late money.
+ * - "Waiting" is a hollow ring, never a filled dot, so it cannot be mistaken for late money. On the calendar a hold is dashed.
+ * - Marigold means a wedding date (saait), or something to look at. Text in every role reaches 4.5:1 on the page and on cards.
  * Every colour in the app comes from here. Components never write a hex value.
  */
 :root {
@@ -14,14 +15,14 @@
   --surface: #FFFFFF;         /* cards, panels, dialogs, inputs */
   --side: #F6EEDA;            /* sidebar */
   --subtle: #FCF9F3;          /* quiet fills inside cards: table heads, previews */
-  --hover: rgba(57, 62, 70, 0.05);
-  --selected: rgba(57, 62, 70, 0.08);
+  --hover: rgba(84, 68, 20, 0.05);       /* warm, so a row on a white card stays in the family */
+  --selected: rgba(84, 68, 20, 0.08);
   --fill: #EFEADC;            /* chips, tags, empty bars */
 
   --text: #201E18;
   --text-2: #545045;
   --text-3: #6B6557;
-  --text-4: #9F9989;          /* zero amounts, disabled */
+  --text-4: #736D5E;          /* zero amounts, placeholders */
   --line: #E5DECD;
   --line-2: #CEC4AB;
   --hair: #F2EEE3; /* row separators */
@@ -33,16 +34,25 @@
   --accent-soft: rgba(31, 62, 142, 0.14);
   --on-accent: #FFFFFF;
 
-  --pos: #15803D;
+  --pos: #137A39;
   --pos-soft: rgba(21, 128, 61, 0.08);
   --neg: #B91C1C;
+  --neg-fill: #B91C1C;        /* behind white words */
   --neg-soft: rgba(220, 38, 38, 0.07);
   --neg-line: rgba(220, 38, 38, 0.3);
   --info: #545045;
 
-  /* charts: money earned / money spent */
-  --earned: #F2B630;
-  --spent: #8A9099;
+  /* the calendar: a hall that is taken, a hold, a wedding date */
+  --booked: #E4EAF7;
+  --booked-hover: #D5DEF2;
+  --booked-ink: #1F3F8E;
+  --held-line: #7B8FC2;
+  --wedding: #FCEBC2;
+  --wedding-ink: #7A4E00;
+
+  /* charts: income in the accent's blue, expenses in grey beside it. Both reach 3:1 on a card. */
+  --earned: #2F55B0;
+  --spent: #979080;
 
   --ink-strong: #201E18;      /* toasts, the calendar's chosen day */
   --on-ink: #FAFAFA;
@@ -52,10 +62,10 @@
   --on-neg: #FFFFFF;
   --knob: #FFFFFF;            /* the round part of a switch */
 
-  --shadow-sm: 0 1px 2px rgba(57, 62, 70, 0.06);
-  --shadow: 0 1px 2px rgba(57, 62, 70, 0.06), 0 12px 32px rgba(57, 62, 70, 0.12);
-  --shadow-panel: -16px 0 48px rgba(57, 62, 70, 0.12);
-  --backdrop: rgba(34, 40, 49, 0.32);
+  --shadow-sm: 0 1px 2px rgba(66, 54, 20, 0.07);
+  --shadow: 0 1px 2px rgba(66, 54, 20, 0.07), 0 12px 32px rgba(66, 54, 20, 0.14);
+  --shadow-panel: -16px 0 48px rgba(66, 54, 20, 0.14);
+  --backdrop: rgba(38, 32, 16, 0.34);
 
   --radius-sm: 6px;
   --radius: 8px;
@@ -81,27 +91,35 @@
 
     --text: #EEEEEE;
     --text-2: #B4B8BE;
-    --text-3: #8E939A;
-    --text-4: #6C727B;
+    --text-3: #9DA2A9;
+    --text-4: #8F949B;
     --line: rgba(238, 238, 238, 0.1);
     --line-2: rgba(238, 238, 238, 0.18);
     --hair: rgba(238, 238, 238, 0.06);
 
     --accent: #3F66CC;
-    --accent-hover: #5078DD;
-    --accent-deep: #8E939A;
+    --accent-hover: #4A71D6;
+    --accent-deep: #9DA2A9;
     --accent-ink: #FFD369;
     --accent-soft: rgba(238, 238, 238, 0.1);
 
     --pos: #4CC38A;
     --pos-soft: rgba(76, 195, 138, 0.1);
-    --neg: #E5484D;
+    --neg: #F2696D;
+    --neg-fill: #C93B40;
     --neg-soft: rgba(229, 72, 77, 0.1);
     --neg-line: rgba(229, 72, 77, 0.35);
     --info: #EEEEEE;
 
-    --earned: #FFD369;
-    --spent: #6C727B;
+    --booked: #28345A;
+    --booked-hover: #324171;
+    --booked-ink: #C9D6FA;
+    --held-line: #7187C4;
+    --wedding: #43371A;
+    --wedding-ink: #FFD369;
+
+    --earned: #6F8FE8;
+    --spent: #7D7A72;
 
     --ink-strong: #EEEEEE;
     --on-ink: #18181B;

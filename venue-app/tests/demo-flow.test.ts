@@ -213,10 +213,12 @@ describe("the Mandap demo's desk flow", () => {
     const e = await makeEvent(v, { eventDate: today });
     await take(v, e.id, R(150000), today, "Main Cash");
     await w(v, (tx) => ev.complete(tx, v.ctx, e.id, S.complete.parse({ date: today })));
+    // a bill with VAT: the supplier is owed all of it, and the tax office that much less
+    await w(v, (tx) => bills.createBill(tx, v.ctx, S.bill.parse({ supplier: { name: "Kalimati Traders", pan: "301234567" }, billNo: "K-12", billDate: today, dueDate: addDays(today, 15), lines: [{ accountId: v.acc("Food & Ingredients"), description: "Rice", net: R(10000), vatRateBp: 1300 }] })));
     for (let i = 0; i < 105; i++) await w(v, (tx) => money.expense(tx, v.ctx, S.expense.parse({ date: today, accountId: v.acc("Main Cash"), lines: [{ accountId: v.acc("Daily Supplies"), description: `Item ${i}`, net: R(100) }] })));
 
     const o = await read(v.ctx, (tx) => reports.accountsOverview(tx, v.ctx));
-    expect(o).toMatchObject({ advances: 0, due: R(415000), month: { vat: R(65000) }, pl: { income: R(500000), expense: R(10500), net: R(489500) } });
+    expect(o).toMatchObject({ advances: 0, due: R(415000), payable: R(11300), tax: R(63700), month: { vat: R(65000) }, pl: { income: R(500000), expense: R(20500), net: R(479500) } });
     expect(o.before?.end_date).toBe(addDays(o.month.start_date, -1));
 
     const page = (cursor?: string) => read(v.ctx, (tx) => reports.journal(tx, v.ctx, { from: today, to: today, cursor }));
@@ -224,7 +226,7 @@ describe("the Mandap demo's desk flow", () => {
     const second = await page(first.next!);
     const all = [...first.rows, ...second.rows];
     expect(second.next).toBeNull();
-    expect(new Set(all.map((x) => x.id)).size).toBe(107);
+    expect(new Set(all.map((x) => x.id)).size).toBe(108);
     expect(all).toHaveLength(first.totals.entries);
     expect(first.totals.debit).toBe(first.totals.credit);
     expect(all.flatMap((x) => x.lines).reduce((a, l) => a + l.debit, 0)).toBe(first.totals.debit);

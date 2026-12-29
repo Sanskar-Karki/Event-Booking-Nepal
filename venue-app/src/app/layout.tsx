@@ -5,6 +5,7 @@ import "@/ui/tokens.css";
 import "@/ui/base.css";
 import "@/ui/components.css";
 import "@/ui/shell.css";
+import "@/ui/print.css";
 
 // Self-hosted so pages never wait on another server. Instrument Sans as on the public site, with equal-width
 // digits for amounts; Mukta, Devanagari only, fills in Nepali letters and digits; JetBrains Mono for references.
@@ -26,7 +27,7 @@ const deva = localFont({
 });
 const mono = localFont({ variable: "--font-mono", display: "swap", preload: false, src: [{ path: "./fonts/jetbrains-mono-latin.woff2", weight: "400 500" }] });
 
-export const metadata: Metadata = { title: { default: "Sewa for Business", template: "%s · Sewa" }, description: "Accounts for party palaces and event venues" };
+export const metadata: Metadata = { title: { default: "Sewa for Business", template: "%s · Sewa" }, description: "Bookings, payments and books for party palaces and event venues" };
 // the browser bar takes the page colour; these two must match --bg in src/ui/tokens.css
 export const viewport: Viewport = {
   themeColor: [
@@ -44,7 +45,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body>
+      {/* Nepali names and words would all be marked as mistakes */}
+      <body spellCheck={false}>
         <Providers>{children}</Providers>
       </body>
     </html>

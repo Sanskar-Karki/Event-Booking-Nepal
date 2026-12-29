@@ -1,18 +1,22 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDownUp, Plus, X } from "lucide-react";
+import { ArrowDownUp, Check, Plus, X } from "lucide-react";
 import { useGet } from "@/lib/api";
-import type { BillPage } from "@/lib/types";
-import { addDays, formatBSShort } from "@/shared/dates";
-import { rs, taxOn } from "@/shared/money";
+import { formatBSShort, rs } from "@/lib/format";
+import type { BillPage, PriceList } from "@/lib/types";
+import { addDays } from "@/shared/dates";
+import { onlyDigits } from "@/shared/digits";
+import { taxOn } from "@/shared/money";
+import { advanceOf } from "@/shared/slots";
 import { EXPENSE_PROFILES } from "@/shared/types";
 import { Button, IconButton } from "@/ui/button";
-import { AccountPicker, AmountInput, DateInput, EventPicker, Field, MoneyPicker, Quick, SupplierPicker, Switchy, TextInput, useDefaultMoney, type SupplierChoice } from "../fields";
+import { AccountPicker, AmountInput, Choice, DateInput, EventPicker, Field, MoneyPicker, Quick, SupplierPicker, Switchy, TextInput, useDefaultMoney, type SupplierChoice } from "../fields";
 import { Day, Note } from "../kit";
 import { useAccounts, useMoneyAccounts, useSession, useVenue } from "../session";
-import { AccountForm, CancelForm, ChargeForm, CompleteForm, CreditForm, EventForm, KeepForm, OpeningForm, RefundForm, ReinstateForm, SupplierForm, UndoForm, WriteOffForm } from "./flows-more";
-import { Form, MoreDetails, Preview, useFiles, usePost } from "./frame";
+import { BookingForm, HoldForm, ReleaseForm } from "./booking";
+import { AccountForm, CancelForm, ChargeForm, CompleteForm, CreditForm, KeepForm, OpeningForm, RefundForm, ReinstateForm, SupplierForm, UndoForm, WriteOffForm } from "./flows-more";
+import { Form, MoreDetails, needReason, Preview, useFiles, usePost } from "./frame";
 import type { Flow, Preset } from "./panel";
 import css from "./flows.module.css";
 
@@ -26,7 +30,9 @@ export function FlowView({ flow, preset }: { flow: Flow; preset: Preset }) {
     case "count": return <Count preset={preset} />;
     case "tax": return <Tax preset={preset} />;
     case "journal": return <Journal />;
-    case "event": return <EventForm preset={preset} />;
+    case "event": return <BookingForm preset={preset} />;
+    case "hold": return <HoldForm preset={preset} />;
+    case "release": return <ReleaseForm preset={preset} />;
     case "complete": return <CompleteForm preset={preset} />;
     case "undo": return <UndoForm preset={preset} />;
     case "charge": return <ChargeForm preset={preset} />;
@@ -51,11 +57,12 @@ export function useSystem() {
 // ---------- money from a customer ----------
 
 function Collect({ preset }: { preset: Preset }) {
-  const { today } = useSession();
+  const { today, can } = useSession();
   const sys = useSystem();
   const { post, saving, error } = usePost();
   const [event, setEvent] = useState(preset.event ?? null);
-  const [amount, setAmount] = useState<number | null>(null);
+  const [amount, setAmount] = useState<number | null>(preset.amount ?? null);
+  const asks = useGet<PriceList>(can("bookings.add") ? "/price-list" : null, { staleTime: 60_000 }).data?.rules.advance_bp || 2500;
   const [into, setInto] = useDefaultMoney("in");
   const [money, setMoney] = useState<number | null>(preset.moneyId ?? null);
   const [date, setDate] = useState(today);
@@ -68,14 +75,21 @@ function Collect({ preset }: { preset: Preset }) {
   const left = event ? (done ? event.receivable : event.total - event.advances) : 0;
   const tooMuch = !!event && !!amount && amount > left;
   const toDue = done ? Math.min(amount ?? 0, event.receivable) : 0;
-  const quick = event && left > 0 ? [{ label: `All that is left, ${rs(left)}`, run: () => setAmount(left), on: amount === left }, ...(event.advances === 0 && !done ? [25, 50].map((p) => ({ label: `${p}%`, run: () => setAmount(Math.round((event.total * p) / 100 / 100000) * 100000) })) : [])] : [];
+  const part = (bp: number) => (event ? advanceOf(event.total, bp) : 0);
+  const quick =
+    event && left > 0
+      ? [
+          ...(event.advances === 0 && !done ? [...new Set([asks, 5000])].filter((bp) => part(bp) > 0 && part(bp) < left).map((bp) => ({ label: `${bp / 100}%${bp === asks ? " advance" : ""}, ${rs(part(bp))}`, run: () => setAmount(part(bp)), on: amount === part(bp) })) : []),
+          { label: `All that is left, ${rs(left)}`, run: () => setAmount(left), on: amount === left },
+        ]
+      : [];
   return (
     <Form
-      title="Customer payment"
-      subtitle="Money a customer gives you, before or after the event"
+      title="Take payment"
+      subtitle={preset.event ? `${preset.event.customer_name} · ${preset.event.event_type}` : "Money a customer gives you, before or after the event"}
       saving={saving}
       error={error}
-      disabled={!event || !amount || !account || (tooMuch && !over)}
+      needs={[!event && "the customer", !amount && "an amount", !account && "where it was received", tooMuch && !over && `a yes to ${rs(amount - left)} more than is due`]}
       label={amount ? `Save ${rs(amount)}` : "Save payment"}
       submit={() => void post(`/events/${event!.id}/collections`, { amount, accountId: account, date, reference, billBookNo, allowOver: tooMuch }, `${rs(amount!)} from ${event!.customer_name} saved`)}
     >
@@ -90,17 +104,18 @@ function Collect({ preset }: { preset: Preset }) {
         </div>
       )}
       <MoneyPicker label="Received in" value={account} onChange={(id) => (setInto(id), setMoney(id))} error={error?.fields.accountId} />
+      {venue?.vat_registered && <TextInput label="VAT bill no." optional value={billBookNo} onChange={setBillBookNo} placeholder="4431" help="From your own bill book or billing software. This receipt is not a tax invoice." error={error?.fields.billBookNo} />}
       <MoreDetails open={date !== today || !!reference || !!error?.fields.date || !!error?.fields.reference} summary="date, reference">
         <div className={css.pair}>
           <DateInput label="Date" value={date} onChange={setDate} error={error?.fields.date} className={css.date} />
           <TextInput label="Reference" optional value={reference} onChange={setReference} placeholder="Txn or cheque no." className={css.rest} />
         </div>
       </MoreDetails>
-      {venue?.vat_registered && <TextInput label="VAT bill no." optional value={billBookNo} onChange={setBillBookNo} placeholder="4431" hint="From your own bill book or billing software. This receipt is not a tax invoice." error={error?.fields.billBookNo} />}
+      {event?.status === "tentative" && <Note>This date is on hold. The payment confirms the booking.</Note>}
       {event && amount ? (
         <Preview
           lines={[{ account, debit: amount }, { account: sys.receivable, credit: toDue }, { account: sys.advances, credit: amount - toDue }]}
-          note={done ? (event.receivable - toDue > 0 ? `${rs(event.receivable - toDue)} will still be due.` : "Nothing more will be due.") : "It becomes income on the day you mark the event completed."}
+          note={done ? (event.receivable - toDue > 0 ? `${rs(event.receivable - toDue)} will still be due` : "Nothing more will be due") : "It becomes income on the day you mark the event completed"}
         />
       ) : null}
     </Form>
@@ -137,11 +152,11 @@ function Expense({ preset }: { preset: Preset }) {
   const tdsRates = rates.filter((r) => r.kind === "tds");
   return (
     <Form
-      title="Expense"
+      title="Add expense"
       subtitle="Something you paid for on the spot"
       saving={saving}
       error={error}
-      disabled={!amount || !account || !from}
+      needs={[!amount && "the amount", !account && "what it was for", !from && "where it was paid from"]}
       label={amount ? `Save ${rs(amount)}` : "Save expense"}
       submit={() =>
         void post(
@@ -159,14 +174,14 @@ function Expense({ preset }: { preset: Preset }) {
       <MoneyPicker label="Paid from" value={from} onChange={(id) => (setLast(id), setMoney(id))} needs={amount ?? 0} />
       <MoreDetails
         open={!!text || date !== today || !!payee || !!reference || !!forEvent || hasVat || hasTds || ["lines.0.description", "date", "eventId", "tds"].some((k) => error?.fields[k])}
-        summary="details, date, paid to, event, VAT"
+        summary="details, paid to, date, event, VAT"
       >
       <TextInput label="Details" optional value={text} onChange={setText} placeholder="Plumber for the kitchen sink" error={error?.fields["lines.0.description"]} />
+      <TextInput label="Paid to" optional value={payee} onChange={setPayee} placeholder="Ram Plumbing Works" />
       <div className={css.pair}>
         <DateInput label="Date" value={date} onChange={setDate} error={error?.fields.date} className={css.date} />
-        <TextInput label="Paid to" optional value={payee} onChange={setPayee} placeholder="Name" className={css.rest} />
+        <TextInput label="Reference" optional value={reference} onChange={setReference} placeholder="Receipt or txn no." className={css.rest} />
       </div>
-      <TextInput label="Receipt or reference no." optional value={reference} onChange={setReference} />
       <EventPicker forCosts value={forEvent} onChange={setForEvent} error={error?.fields.eventId} />
       <div className="col gap-8">
           {vatRate && <Switchy on={hasVat} onChange={setHasVat} label={`The amount includes ${vatRate.name}`} hint={hasVat && amount ? `${rs(net)} cost and ${rs(vat)} VAT you can claim back` : "Only with a proper VAT bill in the venue's name"} />}
@@ -216,15 +231,15 @@ function BillForm({ preset }: { preset: Preset }) {
   const vat = lines.reduce((a, l) => a + taxOn(l.amount ?? 0, bp), 0);
   const total = net + vat;
   const edit = (key: number, v: Partial<BillLine>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...v } : l)));
-  const ready = supplier && billNo.trim() && lines.every((l) => l.account && l.amount) && (!paid || from);
+  const ready = !!supplier && !!billNo.trim() && lines.every((l) => l.account && l.amount) && (!paid || !!from);
   const stocked = (id: number) => venue?.purchase_policy === "inventory" && accounts.find((a) => a.id === id)?.profile === "Credit Purchase Expense";
   return (
     <Form
-      title="Supplier bill"
+      title="Add bill"
       subtitle="Goods or services you have received. Pay now or later."
       saving={saving}
       error={error}
-      disabled={!ready}
+      needs={[!supplier && "the supplier", !billNo.trim() && "the bill number", lines.some((l) => !l.account) && "what was bought", lines.some((l) => !l.amount) && (lines.length > 1 ? "an amount on every line" : "the amount"), paid && !from && "where it was paid from"]}
       label={total ? `Save bill of ${rs(total)}` : "Save bill"}
       submit={() =>
         void post(
@@ -345,11 +360,11 @@ function Pay({ preset }: { preset: Preset }) {
   const tdsRates = rates.filter((r) => r.kind === "tds");
   return (
     <Form
-      title="Pay a supplier"
+      title="Pay supplier"
       subtitle="One payment can clear several bills, fully or in part"
       saving={saving}
       error={error}
-      disabled={!supplier || !parts.length || !from || (amount ?? 0) > full || held >= (amount ?? 0)}
+      needs={[!supplier && "the supplier", !!supplier && !parts.length && (chosen.length ? "an amount" : "a bill to pay"), !from && "where it is paid from", !!amount && amount > full && `an amount up to ${rs(full)}`, !!amount && held >= amount && "less tax withheld than the payment"]}
       label={amount ? `Pay ${rs(amount - held)}` : "Pay"}
       submit={() => {
         // tax withheld is shared across the bills in proportion, with any odd paisa on the first
@@ -366,27 +381,25 @@ function Pay({ preset }: { preset: Preset }) {
               const on = isOn(b.id);
               const part = plan.get(b.id) ?? 0;
               return (
-                <button key={b.id} type="button" role="checkbox" aria-checked={on} onClick={() => (setOff(new Set(off.has(b.id) ? [...off].filter((x) => x !== b.id) : [...off, b.id])), setTouched(false))} className={css.bill}>
-                  <input type="checkbox" checked={on} readOnly tabIndex={-1} aria-hidden className={css.check} style={{ accentColor: "var(--accent-deep)" }} />
+                <label key={b.id} className={css.bill}>
+                  <input type="checkbox" checked={on} onChange={() => (setOff(new Set(off.has(b.id) ? [...off].filter((x) => x !== b.id) : [...off, b.id])), setTouched(false))} className={css.check} />
                   <span className="grow">
-                    <span className="text-xs strong truncate" style={{ display: "block" }}>
-                      {b.bill_no}
-                    </span>
-                    <span className={`caption truncate${b.due_date < today ? " late" : ""}`} style={{ display: "block" }}>
+                    <span className="text-xs strong truncate">{b.bill_no}</span>
+                    <span className={`caption truncate${b.due_date < today ? " late" : ""}`}>
                       {b.due_date < today ? "Was due" : "Due"} <Day date={b.due_date} />
                     </span>
                   </span>
                   <span className="num right text-xs">
                     {rs(b.due)}
-                    {on && part < b.due && <span className="caption" style={{ display: "block" }}>{part ? `paying ${rs(part)}` : "not this time"}</span>}
+                    {on && part < b.due && <span className="caption block">{part ? `paying ${rs(part)}` : "not this time"}</span>}
                   </span>
-                </button>
+                </label>
               );
             })}
           </div>
         </Field>
       )}
-      <Field label="Amount" htmlFor="amount" error={(amount ?? 0) > full && full > 0 ? `That is more than the chosen bills (${rs(full)}).` : undefined}>
+      <Field label="Amount" htmlFor="amount" error={(amount ?? 0) > full && full > 0 ? `That is more than the chosen bills (${rs(full)})` : undefined}>
         <AmountInput id="amount" big value={amount} onChange={(v) => (setTyped(v), setTouched(true))} />
       </Field>
       <MoneyPicker label="Pay from" value={from} onChange={(id) => (setLast(id), setMoney(id))} needs={(amount ?? 0) - held} />
@@ -403,7 +416,7 @@ function Pay({ preset }: { preset: Preset }) {
         </div>
       )}
       </MoreDetails>
-      {amount && supplier && amount <= full ? <Preview lines={[{ account: sys.payable, debit: amount }, { account: sys.tds, credit: held }, { account: from, credit: amount - held }]} note="The cost was already counted when the bill was entered." /> : null}
+      {amount && supplier && amount <= full ? <Preview lines={[{ account: sys.payable, debit: amount }, { account: sys.tds, credit: held }, { account: from, credit: amount - held }]} note="The cost was already counted when the bill was entered" /> : null}
     </Form>
   );
 }
@@ -430,7 +443,7 @@ function Transfer({ preset }: { preset: Preset }) {
       subtitle="Between your own cash, bank and wallets. Not income, not expense."
       saving={saving}
       error={error}
-      disabled={!amount || !from || !to || from === to || (fee ?? 0) >= (amount ?? 0)}
+      needs={[!from && "where it leaves", !to && "where it goes", !!to && from === to && "two different places", !amount && "an amount", !!amount && (fee ?? 0) >= amount && "a fee smaller than the amount"]}
       label={amount ? `Move ${rs(amount)}` : "Move money"}
       submit={() => void post("/transfers", { date, fromId: from, toId: to, amount, fee: fee ?? 0, reference }, `${rs(amount!)} moved to ${money.find((m) => m.id === to)?.name}`)}
     >
@@ -483,7 +496,7 @@ function Count({ preset }: { preset: Preset }) {
       subtitle="Count what is in the box. Any difference is recorded with a reason."
       saving={saving}
       error={error}
-      disabled={!account || !touched || (diff !== 0 && reason.trim().length < 4)}
+      needs={[!account && "the cash box", !touched && "what you counted", touched && diff !== 0 && needReason(reason)]}
       label={!touched ? "Save count" : diff === 0 ? "Save, it matches" : `Save ${rs(Math.abs(diff))} ${diff < 0 ? "short" : "over"}`}
       submit={() => void post("/cash-counts", { accountId: account, date: today, counted, reason: diff === 0 ? "Counted and matched" : reason }, diff === 0 ? `${box?.name} counted: it matches` : `${box?.name} corrected to ${rs(counted)}`)}
     >
@@ -491,12 +504,12 @@ function Count({ preset }: { preset: Preset }) {
       <Field label="Counted" hint={<button type="button" onClick={() => setByNote(!byNote)} className={css.toggle}>{byNote ? "Type the total instead" : "Count by notes instead"}</button>}>
         {byNote ? (
           <div className={css.notes}>
-            {NOTES.map((n) => (
+            {NOTES.map((n, i) => (
               <div key={n} className={css.cashNote}>
                 <label htmlFor={`n${n}`} className={`muted text-xs num right ${css.noteLabel}`}>
                   {n} ×
                 </label>
-                <input id={`n${n}`} inputMode="numeric" value={notes[n] ?? ""} placeholder="0" onChange={(e) => setNotes({ ...notes, [n]: e.target.value.replace(/\D/g, "").slice(0, 6) })} className={`num ${css.noteInput}`} />
+                <input id={`n${n}`} data-autofocus={i === 0 || undefined} inputMode="numeric" value={notes[n] ?? ""} placeholder="0" onChange={(e) => setNotes({ ...notes, [n]: onlyDigits(e.target.value).slice(0, 6) })} className={`num ${css.noteInput}`} />
               </div>
             ))}
           </div>
@@ -504,23 +517,23 @@ function Count({ preset }: { preset: Preset }) {
           <AmountInput big autoFocus value={typed} onChange={setTyped} ariaLabel="Counted total" />
         )}
       </Field>
-      <div className={`${css.box} ${css.roomy} num`}>
+      <div className={`${css.box} ${css.roomy}`}>
         {[["You counted", counted], ["The books say", box?.balance ?? 0]].map(([l, v]) => (
           <div key={l} className={css.sumRow}>
             <span className="muted">{l}</span>
-            <span>{rs(v as number)}</span>
+            <span className="num">{rs(v as number)}</span>
           </div>
         ))}
         {touched && (
           <div className={`${css.sumRow} ${css.sumTotal}`}>
             <span>{diff === 0 ? "It matches" : diff < 0 ? "Short by" : "Over by"}</span>
-            <span className={diff < 0 ? "late" : undefined}>{diff === 0 ? "✓" : rs(Math.abs(diff))}</span>
+            <span className={diff < 0 ? "num late" : "num"}>{diff === 0 ? <Check size={16} aria-hidden /> : rs(Math.abs(diff))}</span>
           </div>
         )}
       </div>
       {touched && diff !== 0 && (
         <>
-          <Note>Before saving, check whether a payment or expense was simply not entered.</Note>
+          <Note>Before saving, check whether a payment or expense was simply not entered</Note>
           <TextInput label="Why is it different?" value={reason} onChange={setReason} placeholder="Small change given out, not written down" error={error?.fields.reason} />
           <Preview lines={diff < 0 ? [{ account: sys.other_expense, debit: -diff }, { account, credit: -diff }] : [{ account, debit: diff }, { account: sys.other_income, credit: diff }]} />
         </>
@@ -555,29 +568,28 @@ function Tax({ preset }: { preset: Preset }) {
   const credit = kind === "vat" ? Math.min(claim, Math.max(0, collected - (amount ?? 0))) : 0;
   return (
     <Form
-      title="Pay the tax office"
+      title="Pay tax office"
+      subtitle="VAT you collected, or tax you withheld (TDS)"
       saving={saving}
       error={error}
-      disabled={!from || !((amount ?? 0) + credit)}
+      needs={[!from && "where it was paid from", !((amount ?? 0) + credit) && "an amount"]}
       label={amount ? `Save ${rs(amount)}` : "Save"}
       submit={() => void post("/tax-payments", { kind, date, accountId: from, amount: amount ?? 0, inputCredit: credit, reference }, `${kind === "vat" ? "VAT" : "TDS"} payment of ${rs(amount ?? 0)} saved`)}
     >
       {venue?.vat_registered && (
-        <Field label="Which tax?">
-          <Quick options={[{ label: "VAT", run: () => (setKind("vat"), setTouched(false)), on: kind === "vat" }, { label: "TDS withheld", run: () => (setKind("tds"), setTouched(false)), on: kind === "tds" }]} />
-        </Field>
+        <Choice label="Which tax?" value={kind} onChange={(k) => (setKind(k), setTouched(false))} options={[{ value: "vat", label: "VAT" }, { value: "tds", label: "TDS withheld" }]} />
       )}
-      <div className={`${css.box} ${css.roomy} num`}>
+      <div className={`${css.box} ${css.roomy}`}>
         {(kind === "vat" ? [["VAT collected from customers", collected], ["VAT paid on bills, to set off", -claim]] : [["Tax withheld and not yet paid", owed]]).map(([l, v]) => (
           <div key={l} className={css.sumRow}>
             <span className="muted">{l}</span>
-            <span>{rs(v as number)}</span>
+            <span className="num">{rs(v as number)}</span>
           </div>
         ))}
         {kind === "vat" && (
           <div className={`${css.sumRow} ${css.sumTotal}`}>
             <span>{collected - claim >= 0 ? "To pay so far" : "Carried to next month"}</span>
-            <span>{rs(Math.abs(collected - claim))}</span>
+            <span className="num">{rs(Math.abs(collected - claim))}</span>
           </div>
         )}
       </div>
@@ -611,11 +623,11 @@ function Journal() {
   const used = lines.filter((l) => l.account && (l.debit || l.credit));
   return (
     <Form
-      title="Journal entry"
+      title="Add journal entry"
       subtitle="For anything the other forms do not cover"
       saving={saving}
       error={error}
-      disabled={used.length < 2 || d !== c || !d || text.trim().length < 4}
+      needs={[text.trim().length < 4 && "what it is for", used.length < 2 ? "two lines, each with an account and an amount" : d !== c && `debits equal to credits (off by ${rs(Math.abs(d - c))})`]}
       label={d && d === c ? `Post ${rs(d)}` : "Post journal"}
       submit={() => void post("/journals", { date, narration: text, lines: used.map((l) => ({ accountId: l.account, debit: l.debit ?? 0, credit: l.credit ?? 0 })) }, `Journal of ${rs(d)} posted`)}
     >

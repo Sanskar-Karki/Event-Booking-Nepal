@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { canPop } from "@/ui/overlay";
 import { Button, IconButton } from "@/ui/button";
 import { Check, CircleAlert, X } from "lucide-react";
+import { dots } from "./kit";
 
 interface Toast {
   id: number;
@@ -22,9 +23,18 @@ const emit = (l: Toast[]) => {
 };
 const close = (id: number) => emit(list.filter((t) => t.id !== id));
 
+/** Takes every message away, or only those about one transaction */
+export const clearToasts = (number?: string) => {
+  const left = number ? list.filter((t) => t.detail !== number) : [];
+  if (left.length < list.length) emit(left);
+};
+
+/** What a new message leaves standing: problems, and where there is room for two, an Undo */
+const stays = (t: Toast) => t.bad || (!!t.actions?.length && window.matchMedia("(min-width: 900px)").matches);
+
 export function toast(text: string, o: Partial<Omit<Toast, "id" | "text">> = {}) {
-  const t: Toast = { id: next++, text, ms: o.actions?.length ? 9000 : 5000, ...o };
-  emit([...list.slice(-2), t]);
+  const t: Toast = { id: next++, text, ms: o.bad || o.actions?.length ? 9000 : 5000, ...o };
+  emit([...list.filter(stays).slice(-2), t]);
   return t.id;
 }
 
@@ -49,16 +59,19 @@ export function Toaster() {
 }
 
 function One({ t }: { t: Toast }) {
+  // it does not disappear from under the hand that reaches for Undo
+  const [held, hold] = useState(false);
   useEffect(() => {
+    if (held) return;
     const h = setTimeout(() => close(t.id), t.ms);
     return () => clearTimeout(h);
-  }, [t.id, t.ms]);
+  }, [t.id, t.ms, held]);
   return (
-    <div className="toast">
+    <div className="toast" onPointerEnter={() => hold(true)} onPointerLeave={() => hold(false)} onFocus={() => hold(true)} onBlur={() => hold(false)}>
       {t.bad ? <CircleAlert size={18} className="toast-bad" /> : <Check size={18} className="toast-ok" />}
       <div className="grow">
         <div className="toast-text">{t.text}</div>
-        {t.detail && <div className="toast-detail">{t.detail}</div>}
+        {t.detail && <div className="toast-detail">{dots(t.detail)}</div>}
       </div>
       {t.actions?.map((a) => (
         <Button key={a.label} variant="ghost" size="sm" onClick={() => (close(t.id), a.run())}>

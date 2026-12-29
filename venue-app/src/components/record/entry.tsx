@@ -5,20 +5,18 @@ import Link from "next/link";
 import { FileText, Paperclip, Printer, Undo2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { attach, useGet, useSave } from "@/lib/api";
+import { formatAD, formatBS, rs, stamp } from "@/lib/format";
 import type { BillDetail, EntryDetail } from "@/lib/types";
-import { formatAD, formatBS } from "@/shared/dates";
-import { amt, rs } from "@/shared/money";
+import { amt } from "@/shared/money";
 import { ENTRY_LABEL } from "@/shared/types";
 import { Button } from "@/ui/button";
 import { TextInput } from "../fields";
-import { Day, Dot, Fact, Failed, Note, PaidBar, Tag } from "../kit";
+import { Day, Dot, dots, Fact, Failed, Note, PaidBar, Tag } from "../kit";
 import { useSession } from "../session";
-import { toast } from "../Toaster";
-import { Frame } from "./frame";
+import { clearToasts, toast } from "../Toaster";
+import { Frame, needReason } from "./frame";
 import { usePanel, type Posted } from "./panel";
 import css from "./entry.module.css";
-
-export const stamp = (at: string) => new Date(at).toLocaleString("en-GB", { timeZone: "Asia/Kathmandu", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
 
 const Wait = () => <div className={`col items-center justify-center text-sm ghost ${css.wait}`}>Loading…</div>;
 
@@ -30,6 +28,7 @@ export function EntryView({ id }: { id: number }) {
   const qc = useQueryClient();
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState("");
+  const [told, setTold] = useState(false);
   const { save, saving, error: failed } = useSave();
   const picker = useRef<HTMLInputElement>(null);
   if (error) return <Frame title="Transaction"><Failed error={error} retry={() => void refetch()} /></Frame>;
@@ -39,6 +38,13 @@ export function EntryView({ id }: { id: number }) {
     void Promise.all([...(list ?? [])].map((f) => attach(e.id, f)))
       .then(() => qc.invalidateQueries())
       .catch((x: Error) => toast("Not attached", { detail: x.message, bad: true }));
+  const reverse = async () => {
+    const r = await save<Posted>("POST", `/entries/${e.id}/reverse`, { reason });
+    if (!r) return;
+    panel.close();
+    clearToasts(e.number); // its Undo has nothing left to undo
+    toast(`${e.number} reversed`, { detail: r.number ?? undefined, actions: [{ label: "View", run: () => panel.entry(r.id!) }] });
+  };
   const receipt = ["collection", "refund"].includes(e.type) || ["event_income", "extra_charge", "credit_note"].includes(e.type);
   return (
     <Frame
@@ -46,29 +52,18 @@ export function EntryView({ id }: { id: number }) {
       subtitle={<span className="num">{e.number}</span>}
       footer={
         asking ? (
-          <div className="col gap-10">
+          <form noValidate className="col gap-12" onSubmit={(x) => (x.preventDefault(), needReason(reason) ? setTold(true) : void reverse())}>
             <TextInput label="Why is it being reversed?" value={reason} onChange={setReason} autoFocus placeholder="Entered twice" />
-            {failed && <Note bad>{failed.message}</Note>}
+            {told && needReason(reason) ? <Note bad>Still needed: {needReason(reason)}</Note> : failed && <Note bad>{failed.message}</Note>}
             <div className="flex gap-8">
-              <Button className="grow" onClick={() => setAsking(false)}>
+              <Button className="grow" onClick={() => (setAsking(false), setReason(""), setTold(false), panel.settled())}>
                 Keep it
               </Button>
-              <Button
-                className="grow"
-                variant="primary"
-                disabled={reason.trim().length < 4 || saving}
-                onClick={async () => {
-                  const r = await save<Posted>("POST", `/entries/${e.id}/reverse`, { reason });
-                  if (r) {
-                    panel.close();
-                    toast(`${e.number} reversed`, { detail: r.number ?? undefined, actions: [{ label: "View", run: () => panel.entry(r.id!) }] });
-                  }
-                }}
-              >
+              <Button type="submit" className="grow" variant="primary" disabled={saving}>
                 Reverse {rs(e.amount)}
               </Button>
             </div>
-          </div>
+          </form>
         ) : (
           <div className="flex gap-8 wrap">
             {receipt && (
@@ -100,7 +95,7 @@ export function EntryView({ id }: { id: number }) {
         <div className={css.box}>
           <div className="flex items-center gap-8">
             <Undo2 size={15} className="faint" />
-            <span className="text-sm grow">{e.reversed_by ? "This was reversed, so it no longer counts." : "This cancels an earlier transaction."}</span>
+            <span className="text-sm grow">{e.reversed_by ? "This was reversed, so it no longer counts" : "This cancels an earlier transaction"}</span>
             <Button variant="ghost" size="sm" onClick={() => panel.entry((e.reversed_by ?? e.reversal_of)!)}>
               {e.reversed_by_number ?? e.reversal_of_number}
             </Button>
@@ -109,10 +104,10 @@ export function EntryView({ id }: { id: number }) {
       )}
       <div className="mb-16">
         <Fact label="Date">
-          {formatBS(e.entry_date)} <span className="ghost">· {formatAD(e.entry_date)}</span>
+          {formatBS(e.entry_date)} <span className="ghost nowrap">· {formatAD(e.entry_date)}</span>
         </Fact>
         {e.event_id && (
-          <Fact label="Event">
+          <Fact label="Booking">
             <TextLink href={`/events/${e.event_id}`}>{e.customer_name} · {e.booking_ref}</TextLink>
           </Fact>
         )}
@@ -123,14 +118,13 @@ export function EntryView({ id }: { id: number }) {
         )}
         {!e.event_id && !e.supplier_id && e.payee && <Fact label="Paid to">{e.payee}</Fact>}
         {e.method && <Fact label="Method">{e.method}</Fact>}
-        {e.reference && <Fact label="Reference">{e.reference}</Fact>}
+        {e.reference && e.reference !== e.booking_ref && <Fact label="Reference">{e.reference}</Fact>}
         <Fact label="Month">
           {e.period}
           {e.period_status === "closed" && <span className="ghost"> · closed</span>}
         </Fact>
-        <Fact label="Entered by">
-          {e.created_by_name} <span className="ghost">· {stamp(e.created_at)}</span>
-        </Fact>
+        <Fact label="Entered by">{e.created_by_name}</Fact>
+        <Fact label="Entered on">{stamp(e.created_at)}</Fact>
       </div>
       <h3 className="text-xs strong muted mb-4">Debit and credit</h3>
       <div className={css.lines}>
@@ -139,14 +133,14 @@ export function EntryView({ id }: { id: number }) {
             <>
               <div className={`grow${l.credit ? ` ${css.credit}` : ""}`}>
                 <div className="text-sm">{l.account}</div>
-                {(l.memo || l.bill_no) && <div className="caption truncate">{[l.memo, l.bill_no && `Bill ${l.bill_no}`].filter(Boolean).join(" · ")}</div>}
+                {(l.memo || l.bill_no) && <div className="caption">{dots([l.memo, l.bill_no && `Bill ${l.bill_no}`].filter(Boolean).join(" · "))}</div>}
               </div>
               <div className={`num text-sm ${css.cell}`}>{l.debit ? amt(l.debit) : ""}</div>
               <div className={`num text-sm ${css.cell}`}>{l.credit ? amt(l.credit) : ""}</div>
             </>
           );
           return can("books.view") ? (
-            <Link key={l.id} href={`/reports/ledger?account=${l.account_id}`} onClick={panel.close} className={css.line}>
+            <Link key={l.id} href={`/reports/ledger?account=${l.account_id}&from=${e.period_start}&to=${e.period_end}`} onClick={panel.close} className={css.line}>
               {body}
             </Link>
           ) : (
@@ -168,7 +162,7 @@ export function EntryView({ id }: { id: number }) {
                 <FileText size={20} className="faint" />
               )}
               <div className="grow">
-                <div className="text-sm truncate">{f.file_name}</div>
+                <div className="text-sm truncate" title={f.file_name}>{f.file_name}</div>
                 <div className="caption">{f.created_by}</div>
               </div>
             </a>

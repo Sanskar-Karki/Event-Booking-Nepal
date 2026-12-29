@@ -1,10 +1,17 @@
-import Link from "next/link";
+import type { Metadata } from "next";
+import { Mark } from "@/components/Door";
+import { Button } from "@/ui/button";
 
+export const metadata: Metadata = { title: "Page not found" };
 export default function NotFound() {
   return (
-    <main style={{ minHeight: "100dvh", display: "grid", placeContent: "center", textAlign: "center", gap: 8 }}>
-      <h1 style={{ fontSize: "1.25rem", fontWeight: 500, margin: 0 }}>This page does not exist</h1>
-      <Link href="/" style={{ color: "inherit" }}>Go to Home</Link>
+    <main className="login">
+      <div className="lost">
+        <Mark size={36} />
+        <h1 className="h3">This page does not exist</h1>
+        <p className="text-sm muted">The address may be mistyped, or the link is an old one</p>
+        <Button variant="primary" href="/">Go to Home</Button>
+      </div>
     </main>
   );
 }

@@ -1,0 +1,25 @@
+/* The booking form. Two fields share a row from 600px; the price is one column of amounts that ends in a total. */
+.pair { display: grid; gap: 16px 12px; align-items: start; }
+@media (min-width: 600px) { .pair { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); } }
+
+.over { color: var(--accent-ink); }
+
+/* what the food comes to, straight under its rate */
+.sum { margin-top: 4px; font-size: 13px; color: var(--text-2); }
+
+.lines { display: flex; flex-direction: column; gap: 8px; }
+.line { display: grid; grid-template-columns: minmax(0, 1fr) 148px auto; align-items: center; gap: 8px; }
+.line > span { font-size: 14px; }
+@media (max-width: 599px) {
+  .line { grid-template-columns: minmax(0, 1fr) 128px auto; }
+  /* a service they name themselves: its name gets a row of its own */
+  .line > input { grid-column: 1 / -1; }
+  .line > input + * { grid-column: span 2; }
+}
+
+.total { padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--subtle); font-size: 14px; }
+.total > div { display: flex; justify-content: space-between; gap: 16px; padding-block: 2px; }
+.total > div > :first-child { color: var(--text-2); }
+.total > div > :last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.total > .pays { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 16px; font-weight: 500; }
+.total > .pays > :first-child { color: inherit; }

@@ -21,6 +21,9 @@ interface PgError {
   message: string;
 }
 
+/** Something that must be the only one of its kind, and which box of the form it was typed in */
+const taken = (field: string, message: string, code = "DUPLICATE") => new AppError(code, message, 409, { fields: { [field]: message } });
+
 /** Turns a database rule violation into plain language. Returns null for anything unexpected. */
 export function fromPg(e: unknown): AppError | null {
   const p = e as PgError;
@@ -54,15 +57,25 @@ export function fromPg(e: unknown): AppError | null {
       return new AppError("SYSTEM_ACCOUNT", `${d} is used by automatic postings, so it must stay active and keep its type. You can rename it.`);
     case "MA015":
       return new AppError("ACCOUNT_IN_USE", `${d} already has transactions, so its type cannot change. Create a new account instead.`);
+    case "MA018":
+      return new AppError("TRIALS", "You have three venues on trial already. Call our team to open more.", 409);
+    case "MA019":
+      return new AppError("FORBIDDEN", "This page is only for the team that runs the service.", 403);
+    case "23P01":
+      // two people saved at the same moment; the first one has it
+      if (p.constraint === "events_one_booking_per_slot") return new AppError("HALL_TAKEN", "Someone just booked this hall for that time. Choose another hall, time or date.", 409);
+      break;
     case "23505":
-      if (p.constraint === "bills_no_duplicates") return new AppError("DUPLICATE_BILL", "This bill number is already entered for this supplier.", 409);
-      if (p.constraint === "accounts_name_idx") return new AppError("DUPLICATE", "An account with this name already exists.", 409);
-      if (p.constraint === "accounts_tenant_id_code_key") return new AppError("DUPLICATE", "This account code is already used.", 409);
-      if (p.constraint === "suppliers_name_idx") return new AppError("DUPLICATE", "A supplier with this name already exists.", 409);
+      if (p.constraint === "halls_name_idx") return taken("name", "You already have a hall with this name.");
+      if (p.constraint === "price_items_name_idx") return taken("name", "This name is already on the price list.");
+      if (p.constraint === "bills_no_duplicates") return taken("billNo", "This bill number is already entered for this supplier.", "DUPLICATE_BILL");
+      if (p.constraint === "accounts_name_idx") return taken("name", "An account with this name already exists.");
+      if (p.constraint === "accounts_tenant_id_code_key") return taken("code", "This account code is already used.");
+      if (p.constraint === "suppliers_name_idx") return taken("name", "A supplier with this name already exists.");
       if (p.constraint === "events_tenant_id_booking_ref_key") return new AppError("DUPLICATE", "This booking number already exists.", 409);
       if (p.constraint === "journal_entries_one_reversal") return new AppError("ALREADY_REVERSED", "This transaction was already reversed.", 409);
       if (p.constraint === "journal_entries_source_key") return new AppError("ALREADY_POSTED", "This was already recorded.", 409);
-      if (p.constraint === "memberships_pkey") return new AppError("DUPLICATE", "This person already works here.", 409);
+      if (p.constraint === "memberships_pkey") return taken("phone", "This person already works here.");
       return new AppError("DUPLICATE", "This already exists.", 409);
   }
   return null;

@@ -9,10 +9,11 @@ import { RangePicker, useRange } from "@/components/range";
 import { usePanel } from "@/components/record/panel";
 import { DataTable, More } from "@/components/table";
 import { qs } from "@/lib/api";
+import { useParam } from "@/lib/param";
 import type { Entry, EntryPage } from "@/lib/types";
 import { ENTRY_LABEL } from "@/shared/types";
 import { Button } from "@/ui/button";
-import { usePaged, useParam } from "./events";
+import { usePaged } from "./events";
 import css from "./transactions.module.css";
 
 const KINDS = [
@@ -42,7 +43,7 @@ export function TransactionsView() {
   return (
     <>
       <PageTitle back={{ href: "/reports", label: "Reports" }} title="Transactions" subtitle="Everything recorded. Nothing here can be edited or deleted, only reversed." action={<RangePicker range={range} set={set} months={months} />} />
-      <div className={css.bar}>
+      <div className="filters">
         <Views label="Kind" value={kind} onChange={setKind} options={KINDS} />
         <SearchBox value={q} onChange={setQ} placeholder="Voucher, name or reference" />
       </div>
@@ -60,17 +61,17 @@ export function TransactionsView() {
           id={(e) => e.id}
           open={(e) => panel.entry(e.id)}
           cols={[
-            { label: "Date", width: 92, cell: (e) => <Day date={e.entry_date} /> },
-            { label: "What", cell: (e) => <Two top={e.narration} bottom={[ENTRY_LABEL[e.type], e.reference].filter(Boolean).join(" · ")} className={css.what} /> },
-            { label: "Voucher", cell: (e) => <div className="flex items-center gap-6 muted nowrap">{e.number}{e.files > 0 && <Paperclip size={13} aria-label="Has papers attached" />}{e.reversed_by && <Dot label="Reversed" className={css.reversedDot} />}</div>, wide: true },
-            { label: "Method", cell: (e) => <span className={e.method ? undefined : "ghost"}>{e.method || "–"}</span> },
+            { label: "Date", width: 104, cell: (e) => <Day date={e.entry_date} /> },
+            { label: "What happened", width: "50%", cell: (e) => <Two top={e.narration} bottom={[ENTRY_LABEL[e.type], e.reference].filter(Boolean).join(" · ")} /> },
+            { label: "Voucher", cell: (e) => <div className="flex items-center gap-6 muted nowrap">{e.number}{e.files > 0 && <Paperclip size={13} aria-label="Has papers attached" />}{e.reversed_by && <Dot label="Reversed" className={css.reversedDot} />}</div>, from: 910 },
+            { label: "Method", cell: (e) => <span className={e.method ? "nowrap" : "ghost"}>{e.method || "–"}</span> },
             { label: "Amount", right: true, cell: (e) => <Money value={e.amount} muted={!!e.reversed_by} className={e.reversed_by ? css.reversed : undefined} /> },
           ]}
           phone={(e) => (
             <>
-              <Two top={e.narration} bottom={<><Day date={e.entry_date} /> · {ENTRY_LABEL[e.type]}{e.method && ` · ${e.method}`}</>} />
-              {e.files > 0 && <Paperclip size={13} className="faint" />}
-              <Money value={e.amount} muted={!!e.reversed_by} className={e.reversed_by ? `text-sm ${css.reversed}` : "text-sm"} />
+              <Two top={e.narration} bottom={<><Day date={e.entry_date} /> · {ENTRY_LABEL[e.type]}</>} />
+              {e.files > 0 && <Paperclip size={13} className="faint" aria-label="Has papers attached" />}
+              <div className="right text-sm"><Money value={e.amount} muted={!!e.reversed_by} className={e.reversed_by ? css.reversed : undefined} />{(e.reversed_by || e.method) && <div className="caption">{e.reversed_by ? "Reversed" : e.method}</div>}</div>
             </>
           )}
         />

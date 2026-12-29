@@ -1,0 +1,22 @@
+/* its two forms have different heights: held at the top, the switch between them stays where it is */
+.steady { margin-top: max(16px, 12dvh); }
+
+/* a code is read digit by digit */
+.code input { font-size: 18px; letter-spacing: 0.06em; }
+
+/* ---------- signing up, and people without a venue ---------- */
+.lead { margin: 4px 0 20px; font-size: 15px; color: var(--text-2); text-wrap: balance; }
+.group { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.group + .group { padding-top: 20px; border-top: 1px solid var(--hair); }
+/* floated, a legend stands inside the box like any other line */
+.group > legend { float: left; width: 100%; padding: 0; font-size: 15px; font-weight: 500; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+
+/* ---------- the line above every page about the plan ---------- */
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 32px; background: var(--wedding); color: var(--wedding-ink); font-size: 14px; line-height: 1.45; }
+.notice > p { flex: 1 1 200px; min-width: 0; }
+.notice a { display: inline-flex; align-items: center; min-height: 28px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+@media (max-width: 899px) {
+  .notice { padding: 8px 16px; }
+}
+@media (max-width: 899px), (pointer: coarse) { .notice a { min-height: 40px; } }

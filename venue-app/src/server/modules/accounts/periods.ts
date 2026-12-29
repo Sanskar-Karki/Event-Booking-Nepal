@@ -1,3 +1,4 @@
+import { addDays } from "@/shared/dates";
 import type { PeriodStatus } from "@/shared/types";
 import { sql, type Ctx, type Tx } from "@/server/core/db";
 import { AppError, notFound } from "@/server/core/errors";
@@ -38,13 +39,16 @@ export async function checklist(tx: Tx, ctx: Ctx, id: number): Promise<Check[]> 
   const p = await tx.maybe<{ start_date: string; end_date: string; label: string }>(sql`select start_date, end_date, label from periods where tenant_id = ${ctx.tenantId} and id = ${id}`);
   if (!p) throw notFound("This month");
   const t = ctx.tenantId;
+  // in the month still running, an event or a bill counts once its own day has passed, as on Home
+  const today = todayFor(ctx);
+  const last = p.end_date < today ? p.end_date : addDays(today, -1);
   const r = await tx.one<{ diff: number; not_done: number; negative: number; bills_due: number }>(sql`
     select
       (select coalesce(sum(debit - credit), 0)::bigint from journal_lines where tenant_id = ${t} and entry_date <= ${p.end_date}) as diff,
-      (select count(*) from events where tenant_id = ${t} and status in ('confirmed', 'tentative') and event_date between ${p.start_date} and ${p.end_date} and total > 0) as not_done,
+      (select count(*) from events where tenant_id = ${t} and status in ('confirmed', 'tentative') and event_date between ${p.start_date} and ${last} and total > 0) as not_done,
       (select count(*) from (select a.id from accounts a join journal_lines l on l.tenant_id = a.tenant_id and l.account_id = a.id
         where a.tenant_id = ${t} and a.profile = 'Cash' and l.entry_date <= ${p.end_date} group by a.id having sum(l.debit - l.credit) < 0) x) as negative,
-      (select count(*) from bills b where b.tenant_id = ${t} and b.voided_at is null and b.due_date <= ${p.end_date}
+      (select count(*) from bills b where b.tenant_id = ${t} and b.voided_at is null and b.due_date <= ${last}
         and (select coalesce(sum(l.credit - l.debit), 0) from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id and a.system_key = 'payable' where l.tenant_id = b.tenant_id and l.bill_id = b.id) > 0) as bills_due`);
   return [
     { key: "balanced", title: r.diff === 0 ? "The books balance" : "The books do not balance", hint: "Total debits equal total credits", ok: r.diff === 0, blocking: true, count: 0, href: "/reports/trial-balance" },
@@ -55,7 +59,7 @@ export async function checklist(tx: Tx, ctx: Ctx, id: number): Promise<Check[]> 
 }
 
 export async function listPeriods(tx: Tx, ctx: Ctx) {
-  return tx.many(sql`
+  return tx.many<Record<string, unknown> & { id: number }>(sql`
     select p.id, p.key, p.label, p.fiscal_year, p.start_date, p.end_date, p.status,
       coalesce((select sum(l.credit - l.debit) from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = p.tenant_id and l.entry_date between p.start_date and p.end_date and a.category = 'Income'), 0)::bigint as income,
       coalesce((select sum(l.debit - l.credit) from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = p.tenant_id and l.entry_date between p.start_date and p.end_date and a.category = 'Expense'), 0)::bigint as expense,

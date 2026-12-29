@@ -1,16 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { useGet, useSave } from "@/lib/api";
+import { formatBS, rs } from "@/lib/format";
 import type { Account, EventFull, Period } from "@/lib/types";
-import { addDays, formatBS } from "@/shared/dates";
-import { rs, split, taxOn } from "@/shared/money";
+import { bsToISO, fiscalYearStart, toBS } from "@/shared/dates";
+import { split, taxOn } from "@/shared/money";
 import { PROFILE_CATEGORY, type AccountProfile } from "@/shared/types";
-import { AmountInput, DateInput, Field, MoneyPicker, Quick, Switchy, TextInput, useDefaultMoney } from "../fields";
-import { Note } from "../kit";
+import { AmountInput, Choice, DateInput, Field, MoneyPicker, moveRadio, Quick, Switchy, TextInput, useDefaultMoney } from "../fields";
+import { Loading, Note } from "../kit";
 import { useAccounts, useSession, useVenue } from "../session";
-import { Form, MoreDetails, Preview, usePost } from "./frame";
+import { Form, Frame, needReason, Preview, usePost } from "./frame";
 import { useSystem } from "./flows";
 import { usePanel, type Preset } from "./panel";
 import css from "./flows-more.module.css";
@@ -28,91 +28,13 @@ function useOpenDate(wanted: string): { date: string; closed: string | null } {
   return { date: open && open.start_date > wanted ? open.start_date : today, closed: p.label };
 }
 
-// ---------- event ----------
+// ---------- after the event, and when it does not happen ----------
 
-const TYPES = ["Wedding", "Reception", "Engagement", "Bratabandha", "Pasni", "Birthday", "Anniversary", "Corporate event"];
-
-export function EventForm({ preset }: { preset: Preset }) {
-  const { today } = useSession();
-  const { vatRate } = useVenue();
-  const router = useRouter();
-  const panel = usePanel();
-  const { save, saving, error } = useSave();
-  const e = preset.event ? full(preset) : null;
-  const locked = e?.status === "completed";
-  const [v, set] = useState({
-    customerName: e?.customer_name ?? "", customerPhone: e?.customer_phone ?? "", customerPan: e?.customer_pan ?? "", eventType: e?.event_type ?? "Wedding", eventDate: e?.event_date ?? addDays(today, 14), shift: e?.shift ?? "", hall: e?.hall ?? "", guests: String(e?.guests || ""),
-    hall_: e?.hall_amount ?? null, catering: e?.catering_amount ?? null, service: e?.service_amount ?? null, discount: e?.discount || null, notes: e?.notes ?? "",
-  } as { customerName: string; customerPhone: string; customerPan: string; eventType: string; eventDate: string; shift: string; hall: string; guests: string; hall_: number | null; catering: number | null; service: number | null; discount: number | null; notes: string });
-  const up = (x: Partial<typeof v>) => set({ ...v, ...x });
-  const taxable = (v.hall_ ?? 0) + (v.catering ?? 0) + (v.service ?? 0) - (v.discount ?? 0);
-  const vat = vatRate ? taxOn(Math.max(0, taxable), vatRate.rate_bp) : 0;
-  const sameMoney = !!e && e.hall_amount === (v.hall_ ?? 0) && e.catering_amount === (v.catering ?? 0) && e.service_amount === (v.service ?? 0) && e.discount === (v.discount ?? 0);
-  const shownVat = sameMoney ? e.vat_amount : vat;
-  return (
-    <Form
-      title={e ? "Edit event" : "New event"}
-      subtitle={e ? e.booking_ref : "For a booking that does not come from a connected booking system"}
-      saving={saving}
-      error={error}
-      disabled={v.customerName.trim().length < 2 || taxable < 0}
-      label={e ? "Save changes" : "Add event"}
-      submit={async () => {
-        const body = {
-          customerName: v.customerName, customerPhone: v.customerPhone, customerPan: v.customerPan, eventType: v.eventType, eventDate: v.eventDate, shift: v.shift, hall: v.hall, guests: Number(v.guests) || 0, notes: v.notes,
-          hallAmount: v.hall_ ?? 0, cateringAmount: v.catering ?? 0, serviceAmount: v.service ?? 0, discount: v.discount ?? 0, ...(sameMoney ? { vatAmount: e.vat_amount } : {}),
-        };
-        const r = await save<{ id: number }>(e ? "PUT" : "POST", e ? `/events/${e.id}` : "/events", body);
-        if (!r) return;
-        panel.done(e ? "Event updated" : `${v.eventType} for ${v.customerName} added`);
-        if (!e) router.push(`/events/${r.id}`);
-      }}
-    >
-      <TextInput label="Customer" value={v.customerName} onChange={(customerName) => up({ customerName })} autoFocus={!e} error={error?.fields.customerName} />
-      <TextInput label="Phone" optional type="tel" value={v.customerPhone} onChange={(customerPhone) => up({ customerPhone })} />
-      <Field label="Type of event" error={error?.fields.eventType}>
-        <Quick options={[...new Set([...TYPES, v.eventType])].filter(Boolean).map((t) => ({ label: t, run: () => up({ eventType: t }), on: v.eventType === t }))} />
-      </Field>
-      {locked ? (
-        <Note>The event is completed on {formatBS(v.eventDate)}, so its date and price are fixed. Add an extra charge or give a credit note instead.</Note>
-      ) : (
-        <>
-          <DateInput label="Event date" value={v.eventDate} onChange={(eventDate) => up({ eventDate })} max={null} quick="none" error={error?.fields.eventDate} />
-          <div className={css.amounts}>
-            <Field label="Hall rent"><AmountInput words={false} ariaLabel="Hall rent" value={v.hall_} onChange={(x) => up({ hall_: x })} /></Field>
-            <Field label="Catering"><AmountInput words={false} ariaLabel="Catering" value={v.catering} onChange={(x) => up({ catering: x })} /></Field>
-            <Field label="Other services"><AmountInput words={false} ariaLabel="Other services" value={v.service} onChange={(x) => up({ service: x })} /></Field>
-            <Field label="Discount"><AmountInput words={false} ariaLabel="Discount" value={v.discount} onChange={(x) => up({ discount: x })} /></Field>
-          </div>
-          <div className={`num text-sm ${css.sum}`}>
-            {vatRate && (
-              <>
-                <Line label="Before VAT" value={rs(taxable)} />
-                <Line label={vatRate.name} value={rs(shownVat)} />
-              </>
-            )}
-            <Line strong label="Customer pays" value={rs(taxable + shownVat)} />
-          </div>
-        </>
-      )}
-      <MoreDetails open={!!v.customerPan || !!v.hall || Number(v.guests) > 0 || !!v.notes || !!error?.fields.customerPan} summary="PAN, hall, guests, notes">
-        <TextInput label="PAN" optional value={v.customerPan} onChange={(customerPan) => up({ customerPan })} placeholder="For a company" />
-        {!locked && (
-          <div className="flex gap-12">
-            <TextInput label="Hall" optional value={v.hall} onChange={(hall) => up({ hall })} className={css.hall} />
-            <TextInput label="Guests" optional value={v.guests} onChange={(g) => up({ guests: g.replace(/\D/g, "") })} className="grow" />
-          </div>
-        )}
-        <TextInput label="Notes" optional multiline value={v.notes} onChange={(notes) => up({ notes })} />
-      </MoreDetails>
-    </Form>
-  );
-}
 function Line({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className={`flex justify-between ${css.line}${strong ? " strong" : ""}`}>
       <span className={strong ? undefined : "muted"}>{label}</span>
-      <span>{value}</span>
+      <span className="num">{value}</span>
     </div>
   );
 }
@@ -129,7 +51,7 @@ export function CompleteForm({ preset }: { preset: Preset }) {
   const used = Math.min(e.advances, e.total);
   const [hall, catering, service] = split(e.taxable, [e.hall_amount, e.catering_amount, e.service_amount]);
   return (
-    <Form title="Mark as completed" subtitle={who(preset)} saving={saving} error={error} label={`Complete and record ${rs(e.taxable)} income`} submit={() => void post(`/events/${e.id}/complete`, { date, billBookNo }, `${e.customer_name}'s event is completed`, undefined, false)}>
+    <Form title="Mark completed" subtitle={who(preset)} saving={saving} error={error} label={`Complete and record ${rs(e.taxable)} income`} submit={() => void post(`/events/${e.id}/complete`, { date, billBookNo }, `${e.customer_name}'s event is completed`, undefined, false)}>
       <Note>Do this once the event has happened. The whole amount becomes income now, whether or not everything is paid.</Note>
       {suggested.closed ? (
         <>
@@ -137,12 +59,12 @@ export function CompleteForm({ preset }: { preset: Preset }) {
           <DateInput label="Income date" value={date} onChange={setDate} />
         </>
       ) : (
-        <div className="text-sm muted">Income will be dated {formatBS(date)}, the day of the event.</div>
+        <div className="text-sm muted">Income will be dated {formatBS(date)}, the day of the event</div>
       )}
-      {venue?.vat_registered && <TextInput label="VAT bill no." optional value={billBookNo} onChange={setBillBookNo} placeholder="4431" hint="The bill from your own bill book or billing software, for the VAT sales register. Leave empty to use the one on the latest receipt." error={error?.fields.billBookNo} />}
+      {venue?.vat_registered && <TextInput label="VAT bill no." optional value={billBookNo} onChange={setBillBookNo} placeholder="4431" help="From your own bill book or billing software, for the VAT sales register. Leave it empty to use the one on the latest receipt." error={error?.fields.billBookNo} />}
       <Preview
         lines={[{ account: sys.advances, debit: used }, { account: sys.receivable, debit: e.total - used }, { account: sys.income_hall, credit: hall }, { account: sys.income_catering, credit: catering }, { account: sys.income_service, credit: service }, { account: sys.vat_output, credit: e.vat_amount }]}
-        note={e.total - used > 0 ? `${e.customer_name} will still owe ${rs(e.total - used)}.` : "Everything is already paid."}
+        note={e.total - used > 0 ? `${e.customer_name} will still owe ${rs(e.total - used)}` : "Everything is already paid"}
       />
     </Form>
   );
@@ -153,7 +75,7 @@ export function UndoForm({ preset }: { preset: Preset }) {
   const { post, saving, error } = usePost();
   const [reason, setReason] = useState("");
   return (
-    <Form title="Undo completion" subtitle={who(preset)} saving={saving} error={error} label="Undo completion" disabled={reason.trim().length < 4} submit={() => void post(`/events/${e.id}/undo-completion`, { reason }, "Completion undone", undefined, false)}>
+    <Form title="Undo completion" subtitle={who(preset)} saving={saving} error={error} label="Undo completion" needs={[needReason(reason)]} submit={() => void post(`/events/${e.id}/undo-completion`, { reason }, "Completion undone", undefined, false)}>
       <Note>All income and VAT from this event is taken back, and what the customer paid is held as an advance again. Nothing is deleted: a correcting entry is added today.</Note>
       <TextInput label="Why?" value={reason} onChange={setReason} autoFocus placeholder="Marked the wrong event" error={error?.fields.reason} />
     </Form>
@@ -174,11 +96,9 @@ export function ChargeForm({ preset }: { preset: Preset }) {
   const total = (amount ?? 0) + vat;
   const held = Math.min(e.advances, total);
   return (
-    <Form title="Extra charge" subtitle={who(preset)} saving={saving} error={error} disabled={!amount || text.trim().length < 3} label={amount ? `Charge ${rs(total)}` : "Add charge"} submit={() => void post(`/events/${e.id}/charges`, { part, amount, description: text, date }, `${rs(total)} added to ${e.customer_name}'s bill`, undefined, false)}>
+    <Form title="Add extra charge" subtitle={who(preset)} saving={saving} error={error} needs={[text.trim().length < 3 && "what it is for", !amount && "an amount"]} label={amount ? `Charge ${rs(total)}` : "Add charge"} submit={() => void post(`/events/${e.id}/charges`, { part, amount, description: text, date }, `${rs(total)} added to ${e.customer_name}'s bill`, undefined, false)}>
       <TextInput label="What for?" value={text} onChange={setText} autoFocus placeholder="20 extra plates" error={error?.fields.description} />
-      <Field label="Part of">
-        <Quick options={([["catering", "Catering"], ["hall", "Hall"], ["service", "Services"]] as const).map(([k, label]) => ({ label, run: () => setPart(k), on: part === k }))} />
-      </Field>
+      <Choice label="Part of" value={part} onChange={setPart} options={[{ value: "catering", label: "Food" }, { value: "hall", label: "Hall" }, { value: "service", label: "Services" }]} />
       <Field label={vatRate ? "Amount before VAT" : "Amount"} htmlFor="amount" hint={vatRate && amount ? `${rs(total)} with VAT` : undefined}>
         <AmountInput id="amount" big value={amount} onChange={setAmount} />
       </Field>
@@ -203,7 +123,7 @@ export function CreditForm({ preset }: { preset: Preset }) {
   const extra = a - offDue;
   const vat = e.vat_amount && e.total ? Math.round((a * e.vat_amount) / e.total) : 0;
   return (
-    <Form title="Reduce the bill" subtitle={`${who(preset)} · credit note`} saving={saving} error={error} disabled={!amount || reason.trim().length < 4} label={amount ? `Give credit of ${rs(amount)}` : "Give credit note"} submit={() => void post(`/events/${e.id}/credit-notes`, { amount, date, reason, ...(extra > 0 && pay ? { refundFrom: from } : {}) }, `Credit note of ${rs(a)} given to ${e.customer_name}`, undefined, false)}>
+    <Form title="Reduce the bill" subtitle={`${who(preset)} · credit note`} saving={saving} error={error} needs={[!amount && "an amount", needReason(reason)]} label={amount ? `Give credit of ${rs(amount)}` : "Give credit note"} submit={() => void post(`/events/${e.id}/credit-notes`, { amount, date, reason, ...(extra > 0 && pay ? { refundFrom: from } : {}) }, `Credit note of ${rs(a)} given to ${e.customer_name}`, undefined, false)}>
       <Note>For a complaint or a discount agreed after the event. Income{e.vat_amount ? " and VAT" : ""} go down; the original stays in the history.</Note>
       <Field label={e.vat_amount ? "Amount, with VAT" : "Amount"} htmlFor="amount" error={error?.fields.amount}>
         <AmountInput id="amount" big autoFocus value={amount} onChange={setAmount} />
@@ -231,15 +151,15 @@ export function RefundForm({ preset }: { preset: Preset }) {
   const [from, setFrom] = useDefaultMoney("out");
   const [date, setDate] = useState(today);
   return (
-    <Form title="Give money back" subtitle={who(preset)} saving={saving} error={error} disabled={!amount || !from || amount > e.advances || reason.trim().length < 4} label={amount ? `Refund ${rs(amount)}` : "Refund"} submit={() => void post(`/events/${e.id}/refunds`, { amount, accountId: from, date, reason }, `${rs(amount!)} refunded to ${e.customer_name}`)}>
-      <Field label="Amount" htmlFor="amount" hint={`We hold ${rs(e.advances)}`} error={amount && amount > e.advances ? "That is more than we hold for this customer." : undefined}>
+    <Form title="Refund" subtitle={who(preset)} saving={saving} error={error} needs={[!amount && "an amount", !!amount && amount > e.advances && `an amount up to ${rs(e.advances)}`, !from && "where it is paid from", needReason(reason)]} label={amount ? `Refund ${rs(amount)}` : "Refund"} submit={() => void post(`/events/${e.id}/refunds`, { amount, accountId: from, date, reason }, `${rs(amount!)} refunded to ${e.customer_name}`)}>
+      <Field label="Amount" htmlFor="amount" hint={`We hold ${rs(e.advances)}`} error={amount && amount > e.advances ? "That is more than we hold for this customer" : undefined}>
         <AmountInput id="amount" big autoFocus value={amount} onChange={setAmount} />
         <Quick options={[100, 75, 50].map((p) => ({ label: p === 100 ? `All, ${rs(e.advances)}` : `${p}%`, run: () => setAmount(Math.round((e.advances * p) / 100)), on: amount === Math.round((e.advances * p) / 100) }))} />
       </Field>
       <MoneyPicker label="Pay back from" value={from} onChange={setFrom} needs={amount ?? 0} />
       <TextInput label="Reason" value={reason} onChange={setReason} error={error?.fields.reason} />
       <DateInput label="Date" value={date} onChange={setDate} />
-      {amount ? <Preview lines={[{ account: sys.advances, debit: amount }, { account: from, credit: amount }]} note={amount < e.advances ? `${rs(e.advances - amount)} stays with us for now.` : undefined} /> : null}
+      {amount ? <Preview lines={[{ account: sys.advances, debit: amount }, { account: from, credit: amount }]} note={amount < e.advances ? `${rs(e.advances - amount)} stays with us for now` : undefined} /> : null}
     </Form>
   );
 }
@@ -269,26 +189,26 @@ function CancelSettle({ preset }: { preset: Preset }) {
   const half = Math.round(e.advances / 2 / 100) * 100;
   return (
     <Form
-      title="Cancel event"
+      title="Cancel booking"
       subtitle={who(preset)}
       saving={saving}
       error={error}
       danger
-      disabled={reason.trim().length < 4 || tooMuch || (back > 0 && !from)}
-      label={back > 0 ? `Cancel and refund ${rs(back)}` : "Cancel event"}
+      needs={[needReason(reason), tooMuch && `a refund up to ${rs(e.advances)}`, back > 0 && !from && "where it is paid from"]}
+      label={back > 0 ? `Cancel and refund ${rs(back)}` : "Cancel booking"}
       submit={async () => {
         if (!(await save("POST", `/events/${e.id}/cancel-settle`, { reason, date, refund: back, accountId: back > 0 ? from : undefined, keepRest }))) return;
-        panel.done(back > 0 ? `Cancelled. ${rs(back)} refunded${rest > 0 && keepRest ? `, ${rs(rest)} kept` : ""}` : rest > 0 && keepRest ? `Cancelled. ${rs(rest)} kept as a cancellation fee` : "Event cancelled");
+        panel.done(back > 0 ? `Cancelled. ${rs(back)} refunded${rest > 0 && keepRest ? `, ${rs(rest)} kept` : ""}` : rest > 0 && keepRest ? `Cancelled. ${rs(rest)} kept as a cancellation fee` : "Booking cancelled");
       }}
     >
       <TextInput label="Why?" value={reason} onChange={setReason} autoFocus placeholder="Family changed the date" error={error?.fields.reason} />
-      <Field label="Give back to the family" htmlFor="refund" hint={`We hold ${rs(e.advances)}. Your booking terms decide how much comes back.`} error={tooMuch ? "That is more than we hold for this customer." : error?.fields.refund}>
+      <Field label="Give back to the family" htmlFor="refund" hint={`We hold ${rs(e.advances)}`} help="Your booking terms decide how much goes back" error={tooMuch ? "That is more than we hold for this customer" : error?.fields.refund}>
         <AmountInput id="refund" value={refund} onChange={setRefund} />
         <Quick options={[{ label: "Nothing", run: () => setRefund(0), on: back === 0 }, { label: `Half, ${rs(half)}`, run: () => setRefund(half), on: back === half }, { label: `All, ${rs(e.advances)}`, run: () => setRefund(e.advances), on: back === e.advances }]} />
       </Field>
       {back > 0 && <MoneyPicker label="Pay back from" value={from} onChange={setFrom} needs={back} error={error?.fields.accountId} />}
       {rest > 0 && !tooMuch && (
-        <Switchy on={keepRest} onChange={setKeepRest} label={`Keep the other ${rs(rest)} as a cancellation fee`} hint={keepRest ? "It becomes cancellation income on this date." : "It stays held for the family, for example if they move to another date."} />
+        <Switchy on={keepRest} onChange={setKeepRest} label={`Keep ${back > 0 ? "the other " : ""}${rs(rest)} as a cancellation fee`} hint={keepRest ? "It becomes cancellation income on this date" : "It stays held for the family, for example if they move to another date"} />
       )}
       <DateInput label="Date" value={date} onChange={setDate} />
       {!tooMuch && (back > 0 || (rest > 0 && keepRest)) ? (
@@ -311,9 +231,9 @@ function CancelOnly({ preset }: { preset: Preset }) {
   const { save, saving, error } = useSave();
   const [reason, setReason] = useState("");
   return (
-    <Form title="Cancel event" subtitle={who(preset)} saving={saving} error={error} disabled={reason.trim().length < 4} label="Cancel event" danger submit={async () => {
+    <Form title="Cancel booking" subtitle={who(preset)} saving={saving} error={error} needs={[needReason(reason)]} label="Cancel booking" danger submit={async () => {
       if (!(await save("POST", `/events/${e.id}/cancel`, { reason }))) return;
-      panel.done("Event cancelled");
+      panel.done("Booking cancelled");
       if (e.advances > 0 && can("refunds")) panel.record("refund", { event: { ...e, status: "cancelled" } });
     }}>
       <TextInput label="Why?" value={reason} onChange={setReason} autoFocus placeholder="Family changed the date" error={error?.fields.reason} />
@@ -329,9 +249,9 @@ export function ReinstateForm({ preset }: { preset: Preset }) {
   const { save, saving, error } = useSave();
   const [reason, setReason] = useState("");
   return (
-    <Form title="Bring back this event" subtitle={who(preset)} saving={saving} error={error} disabled={reason.trim().length < 4} label="Bring back" submit={async () => (await save("POST", `/events/${e.id}/reinstate`, { reason })) && panel.done("Event is confirmed again")}>
+    <Form title="Bring back" subtitle={who(preset)} saving={saving} error={error} needs={[needReason(reason)]} label="Bring back" submit={async () => (await save("POST", `/events/${e.id}/reinstate`, { reason })) && panel.done("The booking is confirmed again")}>
       <TextInput label="Why?" value={reason} onChange={setReason} autoFocus placeholder="Customer confirmed again" error={error?.fields.reason} />
-      {kept > 0 && <Note>{rs(kept)} you kept from the advance counts as paid by the customer again.</Note>}
+      {kept > 0 && <Note>{rs(kept)} you kept from the advance counts as paid by the customer again</Note>}
     </Form>
   );
 }
@@ -344,9 +264,9 @@ function AmountReason({ preset, title, note, max, hint, verb, path, text, lines,
   const [reason, setReason] = useState("");
   const [date, setDate] = useState(today);
   return (
-    <Form title={title} subtitle={who(preset)} saving={saving} error={error} disabled={!amount || amount > max || reason.trim().length < 4} label={amount ? `${verb} ${rs(amount)}` : verb} submit={() => void post(`/events/${e.id}/${path}`, { amount, date, reason }, text(rs(amount!)))}>
+    <Form title={title} subtitle={who(preset)} saving={saving} error={error} needs={[!amount && "an amount", !!amount && amount > max && `an amount up to ${rs(max)}`, needReason(reason)]} label={amount ? `${verb} ${rs(amount)}` : verb} submit={() => void post(`/events/${e.id}/${path}`, { amount, date, reason }, text(rs(amount!)))}>
       <Note>{note}</Note>
-      <Field label="Amount" htmlFor="amount" hint={hint} error={amount && amount > max ? "That is too much." : undefined}>
+      <Field label="Amount" htmlFor="amount" hint={hint} error={amount && amount > max ? "That is too much" : undefined}>
         <AmountInput id="amount" big value={amount} onChange={setAmount} />
       </Field>
       <TextInput label="Reason" value={reason} onChange={setReason} autoFocus placeholder={placeholder} error={error?.fields.reason} />
@@ -374,11 +294,14 @@ export function SupplierForm({ preset }: { preset: Preset }) {
   const { save, saving, error } = useSave();
   const [v, set] = useState({ name: s?.name ?? "", phone: s?.phone ?? "", pan: s?.pan ?? "", address: s?.address ?? "" });
   return (
-    <Form title={s ? "Edit supplier" : "New supplier"} saving={saving} error={error} disabled={v.name.trim().length < 2} label="Save supplier" submit={async () => (await save(s ? "PUT" : "POST", s ? `/suppliers/${s.id}` : "/suppliers", v)) && panel.done(`${v.name} saved`)}>
+    <Form title={s ? "Edit supplier" : "Add supplier"} saving={saving} error={error} needs={[v.name.trim().length < 2 && "the name"]} label="Save supplier" submit={async () => {
+      const r = await save<{ id: number }>(s ? "PUT" : "POST", s ? `/suppliers/${s.id}` : "/suppliers", v);
+      if (r) panel.done(`${v.name.trim()} saved`, null, false, s ? undefined : `/suppliers/${r.id}`);
+    }}>
       <TextInput label="Name" value={v.name} onChange={(name) => set({ ...v, name })} autoFocus error={error?.fields.name} />
-      <TextInput label="Phone" optional type="tel" value={v.phone} onChange={(phone) => set({ ...v, phone })} />
-      <TextInput label="PAN or VAT number" optional value={v.pan} onChange={(pan) => set({ ...v, pan })} placeholder="Needed on VAT bills" />
-      <TextInput label="Address" optional value={v.address} onChange={(address) => set({ ...v, address })} />
+      <TextInput label="Phone" optional type="tel" value={v.phone} onChange={(phone) => set({ ...v, phone })} error={error?.fields.phone} />
+      <TextInput label="PAN or VAT number" optional value={v.pan} onChange={(pan) => set({ ...v, pan })} placeholder="Needed on VAT bills" error={error?.fields.pan} />
+      <TextInput label="Address" optional value={v.address} onChange={(address) => set({ ...v, address })} error={error?.fields.address} />
     </Form>
   );
 }
@@ -415,15 +338,15 @@ export function AccountForm({ preset }: { preset: Preset }) {
   const code = typedCode || String(next);
   const fixed = !!a && (!!a.system_key || a.lines > 0);
   return (
-    <Form title={a ? "Edit account" : "New account"} saving={saving} error={error} disabled={name.trim().length < 2} label="Save account" submit={async () => (await save(a ? "PUT" : "POST", a ? `/accounts/${a.id}` : "/accounts", { name, profile, code, description, ...(a ? { status: active ? "active" : "inactive" } : {}) })) && panel.done(`${name} saved`)}>
+    <Form title={a ? "Edit account" : "Add account"} saving={saving} error={error} needs={[name.trim().length < 2 && "a name"]} label="Save account" submit={async () => (await save(a ? "PUT" : "POST", a ? `/accounts/${a.id}` : "/accounts", { name, profile, code, description, ...(a ? { status: active ? "active" : "inactive" } : {}) })) && panel.done(`${name.trim()} saved`)}>
       <TextInput label="Name" value={name} onChange={setName} autoFocus placeholder="Garden maintenance" error={error?.fields.name} />
       {fixed ? (
-        <Note>{a.system_key ? "This account is used by automatic postings, so its kind stays the same. You can rename it." : "This account already has transactions, so its kind stays the same."}</Note>
+        <Note>{a.system_key ? "This account is used by automatic postings, so its kind stays the same. You can rename it." : "This account already has transactions, so its kind stays the same"}</Note>
       ) : (
         <Field label="What kind is it?">
-          <div role="radiogroup" className={css.kinds}>
+          <div role="radiogroup" aria-label="What kind is it?" className={css.kinds} onKeyDown={moveRadio}>
             {KIND_HELP.map((k) => (
-              <button key={k.profile} type="button" role="radio" aria-checked={profile === k.profile} onClick={() => setProfile(k.profile)} className={css.kind}>
+              <button key={k.profile} type="button" role="radio" aria-checked={profile === k.profile} tabIndex={profile === k.profile ? 0 : -1} onClick={() => setProfile(k.profile)} className={css.kind}>
                 <span className="text-xs strong">{k.label}</span>
                 <span className={css.kindHint}>{k.hint}</span>
               </button>
@@ -431,9 +354,9 @@ export function AccountForm({ preset }: { preset: Preset }) {
           </div>
         </Field>
       )}
-      <div className="flex gap-12">
+      <div className={css.codeLine}>
         <TextInput label="Code" value={code} onChange={setCode} className={css.code} error={error?.fields.code} />
-        <TextInput label="Description" optional value={description} onChange={setDescription} className="grow" />
+        <TextInput label="Description" optional value={description} onChange={setDescription} className="grow" error={error?.fields.description} />
       </div>
       {a && !a.system_key && <Switchy on={active} onChange={setActive} label="In use" hint="Turn off to hide it from forms. Its history stays." />}
     </Form>
@@ -443,17 +366,57 @@ export function AccountForm({ preset }: { preset: Preset }) {
 const OPEN_PROFILES: AccountProfile[] = ["Cash", "Bank / Wallet", "Inventory / Purchases", "Tax Receivable", "Other Asset", "Tax Payable", "Other Liability"];
 export function OpeningForm() {
   const accounts = useAccounts();
+  const { today } = useSession();
   const { venue } = useVenue();
   const panel = usePanel();
+  const months = useGet<Period[]>("/periods").data;
   const { save, saving, error } = useSave();
   const [edits, setEdits] = useState<Record<number, number | null>>({});
+  const [picked, setDay] = useState<string | null>(null);
   const list = accounts.filter((a) => a.status === "active" && OPEN_PROFILES.includes(a.profile) && (venue?.vat_registered || a.opening || !["vat_input", "vat_output"].includes(a.system_key ?? "")));
   const normal = (a: Account) => (a.category === "Asset" ? a.opening : -a.opening);
   const value = (a: Account) => (a.id in edits ? (edits[a.id] ?? 0) : normal(a));
   const net = list.reduce((s, a) => s + (a.category === "Asset" ? value(a) : -value(a)), 0);
   const groups: [string, Account[]][] = [["What the venue had", list.filter((a) => a.category === "Asset")], ["What the venue owed", list.filter((a) => a.category === "Liability")]];
+  const title = "Opening balances";
+  const day = picked ?? venue?.books_open_date;
+  const subtitle = day ? `What you had and owed on ${formatBS(day)}, the day these books start` : undefined;
+  if (!venue || !months) return <Frame title={title} subtitle={subtitle}><Loading rows={6} /></Frame>;
+  const first = months.find((m) => venue.books_open_date >= m.start_date && venue.books_open_date <= m.end_date);
+  if (first?.status === "closed")
+    return (
+      <Frame title={title} subtitle={subtitle}>
+        <div className="col gap-16">
+          <Note>{first.label} is closed, so these can no longer change. A correction today goes in as a journal entry.</Note>
+          {groups.map(([name, rows]) => [name, rows.filter((a) => normal(a))] as const).filter(([, rows]) => rows.length > 0).map(([name, rows]) => (
+            <section key={name}>
+              <h3 className="text-xs strong mb-4">{name}</h3>
+              <div className="text-sm">{rows.map((a) => <Line key={a.id} label={a.name} value={rs(normal(a))} />)}</div>
+            </section>
+          ))}
+          <div className={`text-sm ${css.sum}`}><Line strong label="Owner's capital (the difference)" value={rs(net)} /></div>
+        </div>
+      </Frame>
+    );
+  const moved = day !== venue.books_open_date;
+  const filled = Object.entries(edits);
+  const submit = async () => {
+    if (moved && !(await save("PUT", "/books-open", { date: day }))) return;
+    if (filled.length && !(await save("POST", "/opening-balances", { balances: filled.map(([id, v]) => ({ accountId: Number(id), amount: v ?? 0 })) }))) return;
+    panel.done(filled.length ? "Opening balances saved" : `The books start on ${formatBS(day!)}`);
+  };
+  // most venues start with this month or with the fiscal year
+  const now = toBS(today);
+  const starts = [{ label: "This month", day: bsToISO(now.year, now.month, 1) }, { label: "This fiscal year", day: bsToISO(fiscalYearStart(today), 4, 1) }];
   return (
-    <Form title="Opening balances" subtitle={venue ? `What you had and owed on ${formatBS(venue.books_open_date)}, the day these books start` : undefined} saving={saving} error={error} disabled={!Object.keys(edits).length} label="Save opening balances" submit={async () => (await save("POST", "/opening-balances", { balances: Object.entries(edits).map(([id, v]) => ({ accountId: Number(id), amount: v ?? 0 })) })) && panel.done("Opening balances saved")}>
+    <Form title={title} subtitle={subtitle} saving={saving} error={error} needs={[!filled.length && !moved && "at least one balance"]} label="Save opening balances" submit={submit}>
+      {!venue.books_started && (
+        <div>
+          <DateInput label="First day of the books" value={day!} onChange={setDay} min={bsToISO(now.year - 3, 4, 1)} quick="none" error={error?.fields.date} />
+          <Quick options={starts.map((s) => ({ label: s.label, on: s.day === day, run: () => setDay(s.day) }))} />
+          <p className="field-help">Everything from this day on is entered here. The day can change until something is saved in the books.</p>
+        </div>
+      )}
       {groups.map(([title, rows]) => (
         <Field key={title} label={title}>
           <div className="col gap-6">
@@ -468,7 +431,7 @@ export function OpeningForm() {
           </div>
         </Field>
       ))}
-      <div className={`num text-sm ${css.sum}`}>
+      <div className={`text-sm ${css.sum}`}>
         <Line strong label="Owner's capital (the difference)" value={rs(net)} />
       </div>
       <Note>Enter unpaid supplier bills and customer advances one by one instead, so each can be settled later. Changes can be made until the first month is closed.</Note>

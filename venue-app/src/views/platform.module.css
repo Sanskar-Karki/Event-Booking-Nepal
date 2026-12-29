@@ -1,0 +1,16 @@
+/* the team's pages: which venues there are, and until when each is paid for */
+.two { display: grid; gap: 16px; }
+@media (min-width: 900px) { .two { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; } }
+.stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.facts { padding: 0 16px 12px; }
+.pair { display: grid; gap: 14px; }
+@media (min-width: 480px) { .pair { grid-template-columns: 1fr 1fr; gap: 12px; } }
+.secret { padding: 12px 16px; border-radius: var(--radius); background: var(--fill); font-family: var(--mono); font-size: 20px; line-height: 1.4; text-align: center; user-select: all; }
+/* the four usual lengths share one line of a phone, and two lines of a very small one */
+@media (max-width: 599px) {
+  .lengths :global(.quick) { display: grid; grid-template-columns: repeat(4, auto); gap: 6px; }
+  .lengths :global(.quick-btn) { padding: 0 4px; }
+}
+@media (max-width: 359px) { .lengths :global(.quick) { grid-template-columns: 1fr 1fr; } }
+/* nothing is cut short in these lists */
+.whole :global(.truncate) { display: block; white-space: normal; overflow-wrap: break-word; }

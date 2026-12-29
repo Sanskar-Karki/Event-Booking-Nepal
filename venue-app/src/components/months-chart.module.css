@@ -1,0 +1,52 @@
+/* Income and expenses by month. The scale and its hairlines lie behind; each month is a band that can be pressed. */
+.head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; padding: 16px 16px 0; }
+.key { display: flex; gap: 16px; font-size: 13px; color: var(--text-2); }
+.key > span { display: inline-flex; align-items: center; gap: 6px; }
+.key i { width: 10px; height: 10px; border-radius: 3px; }
+
+.earned { background: var(--earned); }
+.spent { background: var(--spent); }
+
+.chart { --plot: 216px; --lead: 56px; position: relative; padding: 24px 16px 12px; }
+
+/* one hairline per step, its amount on the left */
+.scale { position: absolute; inset: 24px 16px auto; height: var(--plot); }
+.scale > span { position: absolute; inset-inline: var(--lead) 0; border-top: 1px solid var(--hair); }
+.scale > span:first-child { border-top-color: var(--line-2); }
+.scale b { position: absolute; right: 100%; top: -9px; width: var(--lead); padding-right: 8px; font-size: 11px; font-weight: 400; line-height: 16px; color: var(--text-3); white-space: nowrap; }
+
+.months { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); margin: 0 0 0 var(--lead); padding: 0; list-style: none; }
+.month { position: relative; display: flex; flex-direction: column; align-items: center; padding-bottom: 6px; border-radius: var(--radius); font-size: 13px; line-height: 20px; }
+.bars { display: flex; align-items: flex-end; justify-content: center; gap: 2px; width: 100%; height: var(--plot); }
+.bars > * { width: min(24px, 34%); border-radius: 4px 4px 0 0; transform-origin: bottom; animation: grow 400ms var(--ease) backwards; }
+@keyframes grow { from { transform: scaleY(0); } }
+.name { margin-top: 6px; font-size: 12px; color: var(--text-2); }
+.profit { font-weight: 500; }
+/* the word that says what the last line of numbers is */
+.lead { position: absolute; left: 16px; bottom: 18px; font-size: 12px; line-height: 20px; color: var(--text-3); }
+
+/* beside the month it belongs to, so it never covers its columns */
+.tip { position: absolute; top: 0; z-index: 1; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); font-size: 13px; line-height: 20px; color: var(--text-2); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 120ms var(--ease); }
+.tip[data-side="right"] { left: calc(100% + 4px); }
+.tip[data-side="left"] { right: calc(100% + 4px); }
+.tip :global(.strong) { color: var(--text); }
+.tipLine { display: flex; align-items: center; gap: 6px; }
+.tipLine i { width: 10px; height: 3px; border-radius: 2px; }
+.month:focus-visible .tip { opacity: 1; }
+@media (hover: hover) {
+  .month:hover { background: var(--hover); }
+  .month:hover .tip { opacity: 1; }
+}
+
+/* a phone has no pointer and no room beside a month: its report, one press away, has the exact amounts */
+@media (max-width: 599px) {
+  .chart { --plot: 176px; --lead: 44px; }
+  .month { font-size: 12px; }
+  .name { font-size: 11px; }
+  .profit { text-align: center; }
+  .unit { display: block; font-size: 11px; font-weight: 400; line-height: 14px; color: var(--text-2); }
+  .lead { bottom: 32px; }
+  .tip { display: none; }
+}
+/* in a high-contrast theme the browser drops backgrounds, and with them the columns */
+@media (forced-colors: active) { .earned, .spent { forced-color-adjust: none; } }

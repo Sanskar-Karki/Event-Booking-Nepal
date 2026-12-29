@@ -75,6 +75,8 @@ export interface Ctx {
   userName: string;
   role: Role;
   can: (p: Permission) => boolean;
+  /** The venue's trial or paid time is over: everything can be read, nothing changed */
+  readOnly?: boolean;
   /** Only for replaying history when setting up demo data */
   clock?: string;
 }

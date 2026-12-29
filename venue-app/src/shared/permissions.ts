@@ -4,9 +4,11 @@ export const ROLES = ["Owner", "Manager", "Front desk", "Accountant", "Kitchen"]
 export type Role = (typeof ROLES)[number];
 
 export const PERMISSIONS = {
-  "events.view": { label: "See events and what customers owe", roles: ["Owner", "Manager", "Front desk", "Accountant"] },
+  "bookings.view": { label: "See the calendar: who, where, when and how many guests", roles: ["Owner", "Manager", "Front desk", "Accountant", "Kitchen"] },
+  "bookings.add": { label: "Add and change bookings, hold dates", roles: ["Owner", "Manager", "Front desk", "Accountant"] },
+  "events.view": { label: "See prices and what customers owe", roles: ["Owner", "Manager", "Front desk", "Accountant"] },
   "money.collect": { label: "Take customer payments", roles: ["Owner", "Manager", "Front desk", "Accountant"] },
-  "events.manage": { label: "Add events, mark completed, cancel", roles: ["Owner", "Manager", "Accountant"] },
+  "events.manage": { label: "Lower an agreed price, mark completed, cancel", roles: ["Owner", "Manager", "Accountant"] },
   "refunds": { label: "Refunds, credit notes and write-offs", roles: ["Owner", "Accountant"] },
   "books.view": { label: "See bills, expenses, accounts and transactions", roles: ["Owner", "Accountant"] },
   "books.post": { label: "Enter bills, payments, expenses and transfers", roles: ["Owner", "Accountant"] },
