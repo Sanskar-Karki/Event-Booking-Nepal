@@ -236,14 +236,16 @@ export async function eventProfit(tx: Tx, ctx: Ctx, from: string, to: string) {
 
 // ---------- the Accounts page ----------
 
-/** Balances now, and this month beside the whole of last month */
+/** What is owed and held now, and this month beside the whole of last month */
 export async function accountsOverview(tx: Tx, ctx: Ctx) {
   const month = await periodFor(tx, ctx, todayFor(ctx));
   const end = addDays(month.start_date, -1);
   const before = await tx.maybe<{ id: number; key: string; label: string; status: string; start_date: string; end_date: string }>(sql`select id, key, label, status, start_date, end_date from periods where tenant_id = ${ctx.tenantId} and end_date = ${end}`);
-  const held = await tx.one<{ advances: number; due: number }>(sql`
-    select coalesce(sum(l.credit - l.debit) filter (where a.system_key = 'advances'), 0)::bigint as advances, coalesce(sum(l.debit - l.credit) filter (where a.system_key = 'receivable'), 0)::bigint as due
-    from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = ${ctx.tenantId} and a.system_key in ('advances', 'receivable')`);
+  // tax: VAT collected less VAT paid on purchases, and tax withheld from others. Below zero, the tax office owes the venue.
+  const held = await tx.one<{ advances: number; due: number; payable: number; tax: number }>(sql`
+    select coalesce(sum(l.credit - l.debit) filter (where a.system_key = 'advances'), 0)::bigint as advances, coalesce(sum(l.debit - l.credit) filter (where a.system_key = 'receivable'), 0)::bigint as due,
+      coalesce(sum(l.credit - l.debit) filter (where a.system_key = 'payable'), 0)::bigint as payable, coalesce(sum(l.credit - l.debit) filter (where a.system_key in ('vat_output', 'vat_input', 'tds')), 0)::bigint as tax
+    from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = ${ctx.tenantId} and a.system_key in ('advances', 'receivable', 'payable', 'vat_output', 'vat_input', 'tds')`);
   const vat = (from: string, to: string) => tx.one<{ v: number }>(sql`select coalesce(sum(case kind when 'invoice' then vat else -vat end), 0)::bigint as v from sales_documents where tenant_id = ${ctx.tenantId} and doc_date between ${from} and ${to}`).then((r) => r.v);
   return {
     ...held,
@@ -271,27 +273,15 @@ export async function journal(tx: Tx, ctx: Ctx, f: { from: string; to: string; c
   return { rows: entries.map((e) => ({ ...e, lines: lines.filter((l) => l.entry_id === e.id) })), totals, next: found.length > JOURNAL_PAGE && last ? `${last.entry_date}_${last.id}` : null };
 }
 
-// ---------- home ----------
-
+/** Income and expenses of the last months up to this one, oldest first */
 export async function trend(tx: Tx, ctx: Ctx, months = 12) {
   return (
-    await tx.many<{ key: string; label: string; start_date: string; end_date: string; income: number; expense: number }>(sql`
-      select p.key, p.label, p.start_date, p.end_date,
+    await tx.many<{ key: string; label: string; fiscal_year: string; start_date: string; end_date: string; income: number; expense: number }>(sql`
+      select p.key, p.label, p.fiscal_year, p.start_date, p.end_date,
         coalesce(sum(l.credit - l.debit) filter (where a.category = 'Income'), 0)::bigint as income, coalesce(sum(l.debit - l.credit) filter (where a.category = 'Expense'), 0)::bigint as expense
       from periods p left join journal_lines l on l.tenant_id = p.tenant_id and l.entry_date between p.start_date and p.end_date left join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id and a.category in ('Income', 'Expense')
       where p.tenant_id = ${ctx.tenantId} and p.start_date <= ${todayFor(ctx)} group by p.id order by p.start_date desc limit ${months}`)
   ).reverse();
-}
-
-/** Cash, bank and wallets together at the end of each of the last `days` days */
-export async function cashTrend(tx: Tx, ctx: Ctx, days = 60) {
-  const to = todayFor(ctx);
-  const { opened } = await tx.one<{ opened: string }>(sql`select books_open_date as opened from tenants where id = ${ctx.tenantId}`);
-  const first = addDays(to, -days + 1);
-  const from = opened > first ? opened : first;
-  return tx.many<{ d: string; balance: number }>(sql`
-    with moves as (select l.entry_date as d, sum(l.debit - l.credit) as m from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = ${ctx.tenantId} and a.profile in ('Cash', 'Bank / Wallet') group by 1)
-    select g::date as d, coalesce((select sum(m) from moves where moves.d <= g::date), 0)::bigint as balance from generate_series(${from}::date, ${to}::date, interval '1 day') g order by 1`);
 }
 
 export async function periodFor(tx: Tx, ctx: Ctx, date: string) {

@@ -2,19 +2,18 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Activity, ArrowRight, BookOpen, Check, CircleAlert, Lock, LockOpen, Pencil, Plus } from "lucide-react";
+import { Activity, ArrowRight, BookOpen, Check, CircleAlert, Lock, LockOpen, Pencil } from "lucide-react";
 import { TextInput, useSlow } from "@/components/fields";
-import { Dot, EmptyState, Failed, InitialsAvatar, Loading, Money, Note, PageTitle, Row, SearchBox, Section, Tag, Two, Views } from "@/components/kit";
-import { stamp } from "@/components/record/entry";
+import { Dot, EmptyState, Failed, InitialsAvatar, Loading, Money, Note, PageTitle, Row, SearchBox, Section, Tag, Two, Views, Words } from "@/components/kit";
+import { needReason } from "@/components/record/frame";
 import { usePanel } from "@/components/record/panel";
 import { useSession } from "@/components/session";
 import { DataTable, More } from "@/components/table";
 import { toast } from "@/components/Toaster";
 import { qs, useGet, useSave } from "@/lib/api";
+import { formatBS, stamp } from "@/lib/format";
 import type { Account, Check as CheckItem, Period } from "@/lib/types";
-import { formatBS } from "@/shared/dates";
-
-import type { PeriodStatus } from "@/shared/types";
+import { PROFILE_LABEL, type PeriodStatus } from "@/shared/types";
 import { Button, IconButton } from "@/ui/button";
 import css from "./books.module.css";
 import { usePaged } from "./events";
@@ -27,7 +26,7 @@ export function MonthsView() {
   const { data, error, refetch } = useGet<Period[]>("/periods");
   const { today } = useSession();
   const [pick, setPick] = useState<number | null>(null);
-  if (error && !data) return <Failed error={error} retry={() => void refetch()} />;
+  if (error && !data) return <Failed title="Close month" error={error} retry={() => void refetch()} />;
   if (!data) return <Loading title />;
   const next = data.filter((p) => p.status !== "closed" && p.end_date < today).at(-1);
   const chosen = data.find((p) => p.id === pick) ?? next ?? data[0];
@@ -36,13 +35,16 @@ export function MonthsView() {
       <PageTitle back={{ href: "/reports", label: "Reports" }} title="Close month" subtitle="After a month is closed, nothing in it can change. Reports you printed stay true." />
       <div className={css.months}>
         <div className={`card card-clip ${css.list}`}>
-          {data.map((p) => (
-            <Row key={p.id} onClick={() => (setPick(p.id), window.scrollTo({ top: 0, behavior: "smooth" }))} className={p.id === chosen.id ? css.chosen : undefined}>
-              <Two top={p.label} bottom={`${p.entries} transactions`} />
-              <div className="right text-sm"><Money value={p.income - p.expense} /><div className="caption">{p.income - p.expense < 0 ? "loss" : "profit"}</div></div>
-              <div className={css.state}><Dot {...(p.end_date >= today && p.status === "open" ? { label: "This month", tone: "good" as const } : PERIOD[p.status])} /></div>
-            </Row>
-          ))}
+          {data.map((p) => {
+            const state = <Dot {...(p.end_date >= today && p.status === "open" ? { label: "This month", tone: "good" as const } : PERIOD[p.status])} />;
+            return (
+              <Row key={p.id} onClick={() => (setPick(p.id), window.scrollTo({ top: 0, behavior: "smooth" }))} className={p.id === chosen.id ? css.chosen : undefined}>
+                <Two top={p.label} bottom={<><span className="hide-phone">{p.entries} {p.entries === 1 ? "transaction" : "transactions"}</span><span className="only-phone">{state}</span></>} />
+                <div className="right text-sm"><Money value={p.income - p.expense} /><div className="caption">{p.income - p.expense < 0 ? "loss" : "profit"}</div></div>
+                <div className={`hide-phone ${css.state}`}>{state}</div>
+              </Row>
+            );
+          })}
         </div>
         <div className={css.panel}><MonthPanel key={chosen.id} p={chosen} oldestOpen={data.filter((x) => x.status !== "closed").at(-1)?.id === chosen.id} /></div>
       </div>
@@ -56,9 +58,20 @@ function MonthPanel({ p, oldestOpen }: { p: Period; oldestOpen: boolean }) {
   const { save, saving, error } = useSave();
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState("");
+  const [told, setTold] = useState<string | null>(null);
   const running = p.end_date >= today;
   const act = async (action: "review" | "close" | "reopen" | "open", text: string) => {
+    setTold(null);
     if (await save("POST", `/periods/${p.id}`, { action, reason })) (toast(text), setAsking(false), setReason(""));
+  };
+  const reopen = () => {
+    const short = needReason(reason);
+    if (short) setTold(`Still needed: ${short}`);
+    else void act("reopen", `${p.label} is open again`);
+  };
+  const close = () => {
+    if (blocked) setTold("Settle what is marked in red above first");
+    else void act("close", `${p.label} is closed`);
   };
   const blocked = checks?.some((c) => c.blocking && !c.ok);
   const loose = checks?.filter((c) => !c.ok && !c.blocking).length ?? 0;
@@ -80,27 +93,27 @@ function MonthPanel({ p, oldestOpen }: { p: Period; oldestOpen: boolean }) {
         return c.ok ? <Row key={c.key}>{body}</Row> : <Row key={c.key} href={c.href}>{body}</Row>;
       })}
       <div className={css.foot}>
-        {error && <Note bad className={css.error}>{error.message}</Note>}
+        {(told ?? error?.message) && <Note bad className={css.error}>{told ?? error?.message}</Note>}
         {p.status === "closed" ? (
           asking ? (
-            <div className="col gap-10">
-              <TextInput label="Why does it need to open again?" value={reason} onChange={setReason} autoFocus placeholder="A supplier bill was missed" />
-              <div className="flex gap-8"><Button onClick={() => setAsking(false)}>Keep it closed</Button><Button variant="primary" disabled={saving || reason.trim().length < 4} onClick={() => void act("reopen", `${p.label} is open again`)}>Reopen {p.label}</Button></div>
-            </div>
+            <form noValidate className="col gap-12" onSubmit={(e) => (e.preventDefault(), reopen())}>
+              <TextInput label="Why does it need to open again?" value={reason} onChange={(v) => (setReason(v), setTold(null))} autoFocus placeholder="A supplier bill was missed" />
+              <div className="flex wrap gap-8"><Button onClick={() => (setAsking(false), setReason(""), setTold(null))}>Keep it closed</Button><Button type="submit" variant="primary" disabled={saving}>Reopen {p.label}</Button></div>
+            </form>
           ) : can("month.reopen") ? (
             <Button icon={<LockOpen size={15} />} onClick={() => setAsking(true)}>Reopen</Button>
           ) : (
-            <Note>Only the owner can reopen a closed month.</Note>
+            <Note>Only the owner can reopen a closed month</Note>
           )
         ) : running ? (
-          <Note>You can close it after {formatBS(p.end_date)}.</Note>
+          <Note>You can close it after {formatBS(p.end_date)}</Note>
         ) : !oldestOpen ? (
-          <Note>Close the month before it first.</Note>
+          <Note>Close the month before it first</Note>
         ) : (
           <div className="col gap-10">
             {loose > 0 && <Note>{loose} {loose === 1 ? "thing" : "things"} above could still be looked at. You can close anyway.</Note>}
             <div className="flex wrap gap-8">
-              <Button variant="primary" icon={<Lock size={15} />} disabled={!checks || blocked || saving} onClick={() => void act("close", `${p.label} is closed`)}>Close {p.label}</Button>
+              <Button variant="primary" icon={<Lock size={15} />} disabled={!checks || saving} onClick={close}>Close {p.label}</Button>
               {p.status === "open" ? <Button disabled={saving} onClick={() => void act("review", `${p.label} is ready for review`)}>Send for review</Button> : <Button variant="ghost" disabled={saving} onClick={() => void act("open", `${p.label} is open`)}>Take back from review</Button>}
             </div>
           </div>
@@ -130,7 +143,7 @@ export function AccountsView() {
   const { can } = useSession();
   const [q, setQ] = useState("");
   const [tab, setTab] = useState("all");
-  if (error && !data) return <Failed error={error} retry={() => void refetch()} />;
+  if (error && !data) return <Failed title="Account list" error={error} retry={() => void refetch()} />;
   if (!data) return <Loading title rows={10} />;
   const low = q.trim().toLowerCase();
   const list = data.filter((a) => (!low || `${a.code} ${a.name} ${a.description}`.toLowerCase().includes(low)) && (low || a.status === "active" || tab === "off") && (tab !== "off" || a.status === "inactive"));
@@ -139,8 +152,8 @@ export function AccountsView() {
   const edit = can("accounts.setup");
   return (
     <>
-      <PageTitle back={{ href: "/reports", label: "Reports" }} title="Accounts" subtitle="The boxes every rupee is sorted into" action={edit && <><Button onClick={() => panel.record("opening")}>Opening balances</Button><Button icon={<Plus size={16} />} onClick={() => panel.record("account")}>New account</Button></>} />
-      <div className={css.bar}>
+      <PageTitle back={{ href: "/reports", label: "Reports" }} title="Account list" subtitle="The boxes every rupee is sorted into" action={edit && <><Button onClick={() => panel.record("opening")}>Opening balances</Button><Button onClick={() => panel.record("account")}>Add account</Button></>} />
+      <div className="filters">
         <Views label="Kind" value={tab} onChange={setTab} options={[{ value: "all", label: "All" }, { value: "Asset", label: "Have" }, { value: "Liability", label: "Owe" }, { value: "Income", label: "Earn" }, { value: "Expense", label: "Spend" }, ...(off ? [{ value: "off", label: "Not in use", count: off }] : [])]} />
         <SearchBox value={q} onChange={setQ} placeholder="Name or code" />
       </div>
@@ -150,12 +163,12 @@ export function AccountsView() {
             <DataTable<Account> card={false} rows={g.rows} id={(a) => a.id} href={(a) => `/reports/ledger?account=${a.id}`}
               cols={[
                 { label: "Code", width: 76, cell: (a) => <span className="muted">{a.code}</span> },
-                { label: "Account", cell: (a) => <Two top={a.name} bottom={a.description} className={css.account} /> },
-                { label: "Kind", width: 190, cell: (a) => <span className="muted">{a.profile}</span>, wide: true },
+                { label: "Account", cell: (a) => <Two top={a.name} bottom={a.description} /> },
+                { label: "Kind", width: 190, cell: (a) => <span className="muted">{PROFILE_LABEL[a.profile]}</span>, from: 910 },
                 { label: "Balance", width: 150, right: true, cell: (a) => <Money value={g.key === "Asset" || g.key === "Expense" ? a.balance : -a.balance} /> },
-                ...(edit ? [{ label: "", width: 56, right: true, cell: (a: Account) => <IconButton small label={`Edit ${a.name}`} onClick={() => panel.record("account", { account: a })} className={css.quiet}><Pencil size={15} /></IconButton> }] : []),
+                ...(edit ? [{ label: "Edit", quiet: true, width: 56, right: true, cell: (a: Account) => <IconButton small label={`Edit ${a.name}`} onClick={() => panel.record("account", { account: a })} className={css.quiet}><Pencil size={15} /></IconButton> }] : []),
               ]}
-              phone={(a) => <><Two top={a.name} bottom={`${a.code} · ${a.profile}`} /><Money value={g.key === "Asset" || g.key === "Expense" ? a.balance : -a.balance} className="text-sm" /></>}
+              phone={(a) => <><Two top={a.name} bottom={`${a.code} · ${PROFILE_LABEL[a.profile]}`} /><Money value={g.key === "Asset" || g.key === "Expense" ? a.balance : -a.balance} className="text-sm" /></>}
             />
           </Section>
         ))}
@@ -184,8 +197,8 @@ export function ActivityView() {
             const body = (
               <>
                 <InitialsAvatar name={a.user_name} size={28} />
-                <Two top={<>{a.action}<span className={css.summary}> · {a.summary}</span></>} bottom={`${a.user_name}, ${a.role}`} />
-                <span className="caption nowrap">{stamp(a.at).split(", ").at(-1)}</span>
+                <Two className={css.act} top={<>{a.action}<span className={css.summary}> · <Words text={a.summary} /></span></>} bottom={`${a.user_name}, ${a.role === "Service" ? "the team behind Sewa" : a.role}`} />
+                <span className={`caption ${css.at}`}>{stamp(a.at).split(", ").at(-1)}</span>
               </>
             );
             return (

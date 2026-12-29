@@ -1,5 +1,5 @@
 /* The record forms. Fields sit in one column; a date and its partner share a row from 600px. */
-.pair { display: flex; flex-direction: column; gap: 12px; }
+.pair { display: flex; flex-direction: column; gap: 16px 12px; }
 @media (min-width: 600px) {
   .pair { flex-direction: row; }
   .pair > .date { flex: 1.25; }
@@ -17,23 +17,23 @@
 
 /* ---------- supplier bill ---------- */
 .line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.span { grid-column: 1 / -1; }
+/* what it was and how much: side by side in a panel, one under the other on a phone */
+.span { grid-column: 1 / -1; flex-wrap: wrap; }
+.span > input { flex: 1000 1 230px; }
 .mid { align-self: center; }
-.lineAmount { width: 150px; flex-shrink: 0; }
+.lineAmount { flex: 1 0 150px; }
 .add { align-self: flex-start; margin-top: 6px; }
 .total { color: var(--text); font-weight: 500; }
 
 /* ---------- pay a supplier ---------- */
 .bills { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .bill {
-  display: flex; align-items: center; gap: 4px; width: 100%; padding: 6px 12px 6px 4px;
-  border: 0; background: transparent; color: inherit; text-align: left;
+  display: flex; align-items: center; gap: 4px; padding: 6px 12px 6px 4px; cursor: pointer;
   transition: background-color 120ms var(--ease);
 }
 .bill + .bill { border-top: 1px solid var(--hair); }
-.bill:hover { background: var(--hover); }
-.bill:focus-visible { outline-offset: -2px; border-radius: 0; }
-.check { width: 16px; height: 16px; margin: 7px; flex-shrink: 0; pointer-events: none; }
+@media (hover: hover) { .bill:hover { background: var(--hover); } }
+.check { width: 16px; height: 16px; margin: 7px; flex-shrink: 0; accent-color: var(--accent-deep); }
 
 /* ---------- move money ---------- */
 .swap { margin-block: -8px; }
@@ -41,20 +41,21 @@
 
 /* ---------- count cash ---------- */
 .toggle { border: 0; background: none; padding: 0; color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; }
-.toggle:hover { color: var(--text); }
+@media (max-width: 899px), (pointer: coarse) { .toggle { padding: 12px 0; margin: -12px 0; } }
+@media (hover: hover) { .toggle:hover { color: var(--text); } }
 .notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 339px) { .notes { grid-template-columns: 1fr 1fr; } }
 .cashNote {
   display: flex; align-items: center; border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden;
   background: var(--surface); transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
 }
-.cashNote:hover { border-color: var(--text-3); }
+@media (hover: hover) { .cashNote:hover { border-color: var(--text-3); } }
 .cashNote:focus-within { border-color: var(--accent-deep); box-shadow: 0 0 0 3px var(--accent-soft); }
 .noteLabel { width: 64px; flex-shrink: 0; padding-right: 6px; }
 .noteInput { width: 100%; min-width: 0; height: 38px; border: 0; outline: 0; background: transparent; font-size: 15px; }
 .noteInput:focus-visible { outline: 0; }
-.noteInput::placeholder { color: var(--text-4); }
-@media (max-width: 899px) { .noteInput { height: 42px; } }
+@media (max-width: 899px), (pointer: coarse) { .noteInput { height: 42px; font-size: 16px; } }
 
 /* the "you counted / the books say" and tax summaries */
-.sumRow { display: flex; justify-content: space-between; gap: 16px; padding-block: 2px; font-size: 14px; }
+.sumRow { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 2px; font-size: 14px; }
 .sumTotal { font-weight: 500; padding-top: 6px; margin-top: 4px; border-top: 1px solid var(--hair); }

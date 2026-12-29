@@ -21,6 +21,26 @@ export const PROFILE_CATEGORY = {
 } as const satisfies Record<string, AccountCategory>;
 export type AccountProfile = keyof typeof PROFILE_CATEGORY;
 
+/** What people read for each profile. The profiles' own names are for the code and the database. */
+export const PROFILE_LABEL: Record<AccountProfile, string> = {
+  "Cash": "Cash box",
+  "Bank / Wallet": "Bank or wallet",
+  "Customer Receivable": "Owed by customers",
+  "Inventory / Purchases": "Stock",
+  "Tax Receivable": "Tax to claim back",
+  "Other Asset": "Things that last for years",
+  "Customer Advance": "Held for customers",
+  "Supplier Payable": "Owed to suppliers",
+  "Tax Payable": "Owed to the tax office",
+  "Other Liability": "Loans and other debts",
+  "Owner's Equity": "Owner's money",
+  "Event Income": "Event income",
+  "Other Income": "Other income",
+  "Credit Purchase Expense": "Food, drinks & fuel",
+  "Operating Expense": "Running costs",
+  "Other Expense": "Other expenses",
+};
+
 /** Accounts a bill or an expense can be recorded under */
 export const EXPENSE_PROFILES: AccountProfile[] = ["Credit Purchase Expense", "Operating Expense", "Other Expense", "Other Asset"];
 

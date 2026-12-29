@@ -1,0 +1,61 @@
+/* On paper: a statement, not a screen. Tables with all their columns, tight rows, no buttons, and a page number.
+   Receipts and booking slips have a page of their own (views/print.module.css). */
+.print-only { display: none; }
+
+@page { margin: 14mm; }
+@page report {
+  margin: 14mm 14mm 16mm;
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 9px system-ui, sans-serif; color: GrayText; }
+}
+/* the month calendar, to hang on a wall */
+@page wall { size: A4 landscape; margin: 10mm; }
+
+@media print {
+  :root { color-scheme: light; }
+  html, body { background: var(--surface) !important; color: var(--text) !important; height: auto; }
+  .no-print { display: none !important; }
+  .print-only { display: block; }
+
+  .shell { display: block; min-height: 0; }
+  .main { page: report; max-width: none; padding: 0; }
+  .main:has(.is-wide-page) { page: wall; max-width: none; }
+  .is-wide-page > .page-title { display: none; }
+  .main .btn, .main .icon-btn { display: none; }
+  /* which month it is belongs to what was printed */
+  .main .is-period { display: inline-flex; height: auto; padding: 0; border: 0; box-shadow: none; background: none; }
+  .main .is-period > svg { display: none; }
+
+  /* the tabs and the search box are gone; their place is only a gap */
+  .filters { display: block; min-height: 0; margin-block: 0 12px; }
+  .card { box-shadow: none; }
+  .card.pad { padding: 12px; }
+  .page-title { margin-bottom: 16px; }
+  .section-head { min-height: 0; padding: 10px 12px 6px; break-after: avoid; }
+  .figures, .figures.is-four { grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 12px; }
+  .figure-label { font-size: 12px; }
+  .figure-value { font-size: 18px; }
+  .figure-note { font-size: 11px; }
+  .note { font-size: 12px; }
+  .list-row { min-height: 0; padding: 6px 12px; break-inside: avoid; }
+
+  .as-table { display: block; }
+  div.as-table { overflow: visible; }
+  .as-list { display: none; }
+  .table .from-840, .table .from-910 { display: table-cell; }
+  .table { font-size: 12px; }
+  .table th { padding: 5px 8px; font-size: 11px; }
+  .table td { padding: 5px 8px; }
+  .table :is(th, td):first-child { padding-left: 12px; }
+  .table :is(th, td):is(:last-child, :has(+ .only-phone:last-child)) { padding-right: 12px; }
+  .table .paidbar { display: none; }
+  .table tr { break-inside: avoid; }
+  .table .group-row > * { padding: 10px 8px 4px; break-after: avoid; }
+  .table :is(.dot, .text-sm) { font-size: inherit; }
+  /* the headings come back on every sheet; the total stands once, at the end */
+  .table tfoot { display: table-row-group; }
+  .table .two { --room: 110px !important; }
+  /* nobody can point at paper to read the rest */
+  .truncate { display: block; overflow: visible; white-space: normal; }
+  .two-top { font-size: 12px; }
+  .two-bottom { font-size: 11px; }
+}

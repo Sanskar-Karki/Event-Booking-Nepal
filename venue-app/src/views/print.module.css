@@ -28,3 +28,10 @@
   .page { padding: 0; background: transparent; }
   .paper { max-width: none; padding: 0; border: 0; background: transparent; }
 }
+
+/* the booking slip: the event in short columns above the price */
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin: 0 0 24px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); }
+@media print { .facts { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); } }
+.facts dt { font-size: 12px; color: var(--text-3); }
+.facts dd { margin: 0; font-size: 15px; font-weight: 500; }
+.facts dd :global(.caption) { font-weight: 400; }

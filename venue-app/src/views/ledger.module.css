@@ -1,36 +1,72 @@
-/* Money and Accounts, laid out as in the Mandap demo: figures in cards, a segmented switch, then one table */
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(172px, 1fr)); gap: 16px; margin-bottom: 16px; }
-.stat { padding: 14px 16px; min-width: 0; }
-.stat dt { font-size: 13px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stat dd { margin: 4px 0 0; font-size: 19px; font-weight: 500; }
-.stat p { margin-top: 2px; font-size: 12px; color: var(--text-3); }
+/* Accounts */
 
-.seg { display: inline-flex; max-width: 100%; gap: 2px; margin-bottom: 16px; padding: 2px; border-radius: var(--radius); background: var(--fill); overflow-x: auto; scrollbar-width: none; }
-.seg::-webkit-scrollbar { display: none; }
-.seg button { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 13px; }
-.seg button:hover { color: var(--text); }
-.seg button[aria-selected="true"] { background: var(--surface); color: var(--text); font-weight: 500; box-shadow: var(--shadow-sm); }
-
-.tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-.after { margin-top: 16px; }
-.before { margin-bottom: 16px; }
-.scroll { overflow-x: auto; }
-.struck { text-decoration: line-through; color: var(--text-4); }
-
-/* the journal: one rule above each entry, none between its own lines */
-table.journal { min-width: 720px; }
-table.journal td { padding-block: 6px; border-bottom: 0; }
-table.journal tr.first td { border-top: 1px solid var(--hair); padding-top: 10px; }
-table.journal tr.last td { padding-bottom: 10px; }
-table.journal .no { width: 104px; font-size: 13px; color: var(--text-3); white-space: nowrap; }
-table.journal .what { max-width: 340px; }
-table.journal button { all: unset; cursor: pointer; }
-table.journal button:hover { text-decoration: underline; text-underline-offset: 3px; }
-table.journal button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; border-radius: 4px; }
-
-@media (max-width: 599px) {
-  .stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-  .stat { padding: 12px; }
-  .stat dd { font-size: 16px; }
-  .seg button { height: 40px; }
+/* ---------- overview ---------- */
+/* the chart, then where the money is, then two months side by side; from 1200px the balances stand beside both */
+.overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (min-width: 1200px) {
+  .overview { grid-template-columns: minmax(0, 1fr) 344px; grid-template-rows: auto 1fr; }
+  .rail { grid-column: 2; grid-row: 1 / span 2; }
 }
+.box:global(.list-row) { min-height: 44px; }
+.together { padding: 12px 16px; border-top: 1px solid var(--line); background: var(--subtle); }
+
+/* the month, and what state it is in */
+.month { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.month :global(.tag) { height: 20px; padding: 0 6px; font-size: 11px; }
+table.two td { padding-block: 9px; }
+table.two tr.aside td { border-top: 1px solid var(--hair); }
+@media (max-width: 599px) {
+  .month { flex-direction: column; align-items: flex-end; gap: 4px; }
+  table.two th, table.two td { padding-inline: 10px; }
+  table.two th:first-child, table.two td:first-child { padding-left: 16px; }
+  table.two th:last-child, table.two td:last-child { padding-right: 16px; }
+}
+@media (max-width: 359px) {
+  table.two { font-size: 13px; }
+  table.two th, table.two td { padding-inline: 5px; }
+}
+
+/* ---------- ledger ---------- */
+.tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-bottom: 12px; }
+/* the count stands beside the period, and moves under both on a phone */
+.count { flex: 1; }
+@media (max-width: 599px) {
+  .count { order: 1; flex: 1 0 100%; }
+  .tools > :global(.btn) { flex: 1 1 auto; }
+}
+
+/* one body per entry: its number, date and story once, its lines beside them */
+table.journal td { padding-block: 6px; border-bottom: 0; vertical-align: top; }
+table.journal tbody { cursor: pointer; }
+table.journal tbody tr:first-child td { padding-top: 11px; border-top: 1px solid var(--hair); }
+table.journal tbody tr:last-child td, table.journal td[rowspan] { padding-bottom: 11px; }
+@media (hover: hover) { table.journal tbody:hover { background: var(--hover); } }
+table.journal .no { width: 120px; color: var(--text-2); white-space: nowrap; }
+table.journal .what { width: 38%; }
+table.journal .credit { padding-left: 32px; }
+/* six columns need more than the other tables */
+@container (max-width: 759px) {
+  table.journal { display: none; }
+  .slips { display: block; }
+}
+@media print {
+  table.journal { display: table; }
+  .slips { display: none; }
+  table.journal td { padding-block: 2px; }
+  table.journal .no { width: 96px; }
+  table.journal .what { width: 30%; }
+  table.journal td:nth-last-child(3) { white-space: nowrap; }
+  table.journal .credit { padding-left: 20px; }
+  table.journal tbody { break-inside: avoid; }
+  table.journal tbody tr:first-child td { padding-top: 6px; }
+  table.journal tbody tr:last-child td, table.journal td[rowspan] { padding-bottom: 6px; }
+}
+.story { all: unset; margin-right: 8px; padding-block: 4px; cursor: pointer; }
+.story:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; border-radius: 4px; }
+
+/* the same where there is less room: one slip for each entry */
+.entry { padding: 12px 16px; border-top: 1px solid var(--hair); cursor: pointer; }
+.line { display: grid; grid-template-columns: minmax(0, 1fr) 84px 84px; gap: 8px; margin-top: 4px; font-size: 13px; }
+.line > :nth-child(n + 2) { text-align: right; }
+.line .credit { padding-left: 16px; }
+.lineHead { margin: 0; padding: 8px 16px; background: var(--subtle); font-size: 12px; color: var(--text-3); }

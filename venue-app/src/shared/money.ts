@@ -1,3 +1,5 @@
+import { latinDigits } from "./digits";
+
 // All amounts are whole paisa. 1 rupee = 100 paisa.
 
 /** Rs 2,53,775 (paisa shown only when there are any) */
@@ -38,7 +40,7 @@ export function inWords(paisa: number): string {
 
 /** Reads "1,20,000", "1200*3", "4500+250.50" or "२५०००" as paisa. Null when it is not a number. */
 export function parseMoney(input: string): number | null {
-  const s = input.replace(/[०-९]/g, (d) => String("०१२३४५६७८९".indexOf(d))).replace(/[,\s]|rs\.?/gi, "");
+  const s = latinDigits(input).replace(/[,\s]|rs\.?/gi, "");
   if (!s) return null;
   if (!/^\d*\.?\d+([+\-*/]\d*\.?\d+)*$/.test(s.replace(/\.$/, ""))) return null;
   const tokens = s.replace(/\.$/, "").match(/\d*\.?\d+|[+\-*/]/g)!;

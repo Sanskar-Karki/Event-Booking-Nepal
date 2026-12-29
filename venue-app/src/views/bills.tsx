@@ -1,19 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { CircleCheck, Pencil, Plus, ReceiptText, Truck } from "lucide-react";
+import { CircleCheck, Pencil, ReceiptText, Truck } from "lucide-react";
 import { useSlow } from "@/components/fields";
 import { Day, Dot, EmptyState, Failed, Figure, Figures, InitialsAvatar, Loading, Money, PageTitle, Row, SearchBox, Section, Two, Views } from "@/components/kit";
 import { usePanel } from "@/components/record/panel";
 import { useSession } from "@/components/session";
 import { DataTable, More } from "@/components/table";
 import { qs, useGet } from "@/lib/api";
+import { rs } from "@/lib/format";
+import { useParam } from "@/lib/param";
 import type { Bill, BillPage, Supplier, SupplierDetail } from "@/lib/types";
-import { rs } from "@/shared/money";
 import { ENTRY_LABEL, type EntryType } from "@/shared/types";
 import { Button } from "@/ui/button";
 import css from "./bills.module.css";
-import { usePaged, useParam } from "./events";
+import { usePaged } from "./events";
 
 export function BillsView() {
   const [view, setView] = useParam("view", "open");
@@ -30,15 +31,15 @@ export function BillsView() {
         action={
           can("books.post") && (
             <>
-              <Button onClick={() => panel.record("expense")}>Expense paid now</Button>
-              <Button icon={<Plus size={16} />} onClick={() => panel.record(supplierTab ? "supplier" : "bill")}>{supplierTab ? "New supplier" : "New bill"}</Button>
-              <Button variant="primary" onClick={() => panel.record("pay")}>Pay a supplier</Button>
+              <Button onClick={() => panel.record("expense")}>Add expense</Button>
+              <Button onClick={() => panel.record(supplierTab ? "supplier" : "bill")}>{supplierTab ? "Add supplier" : "Add bill"}</Button>
+              <Button variant="primary" onClick={() => panel.record("pay")}>Pay supplier</Button>
             </>
           )
         }
       />
       <Totals />
-      <div className={css.bar}>
+      <div className="filters">
         <Views label="What to show" value={view} onChange={(v) => (setQ(""), setView(v))} options={[{ value: "open", label: "To pay" }, { value: "all", label: "All bills" }, { value: "suppliers", label: "Suppliers" }]} />
         <SearchBox value={q} onChange={setQ} placeholder={supplierTab ? "Supplier name or phone" : "Supplier, bill number or item"} />
       </div>
@@ -74,7 +75,7 @@ function BillList({ view, q, supplier }: { view: "open" | "all"; q: string; supp
   if (list.error && !list.data) return <Failed error={list.error} retry={() => void list.refetch()} />;
   if (!list.data) return <Loading />;
   if (!rows.length)
-    return <div className="card"><EmptyState flat icon={q ? ReceiptText : CircleCheck} title={q ? `Nothing found for “${q}”` : view === "open" ? "No bills waiting" : "No bills yet"} hint={q || !can("books.post") ? undefined : "Record a bill when goods arrive, even if you pay later."} /></div>;
+    return <div className="card"><EmptyState flat icon={q ? ReceiptText : CircleCheck} title={q ? `Nothing found for “${q}”` : view === "open" ? "No bills waiting" : "No bills yet"} hint={q || !can("books.post") ? undefined : "Add a bill when goods arrive, even if you pay later"} /></div>;
   const late = (b: Bill) => b.due > 0 && b.due_date < today;
   return (
     <>
@@ -84,11 +85,13 @@ function BillList({ view, q, supplier }: { view: "open" | "all"; q: string; supp
         id={(b) => b.id}
         open={(b) => panel.bill(b.id)}
         cols={[
-          ...(supplier ? [] : [{ label: "Supplier", cell: (b: Bill) => <Two top={b.supplier} bottom={b.items} className={css.supplier} /> }]),
-          { label: "Bill no.", cell: (b) => b.bill_no },
-          { label: "Bill date", cell: (b) => <Day date={b.bill_date} />, wide: !supplier },
+          // on a supplier's own page the bill number leads, with what was bought under it
+          ...(supplier
+            ? [{ label: "Bill no.", width: "40%", cell: (b: Bill) => <Two top={b.bill_no} bottom={b.items} /> }]
+            : [{ label: "Supplier", width: "34%", cell: (b: Bill) => <Two top={b.supplier} bottom={b.items} /> }, { label: "Bill no.", cell: (b: Bill) => <span className="nowrap">{b.bill_no}</span> }]),
+          { label: "Bill date", cell: (b) => <Day date={b.bill_date} />, from: supplier ? undefined : 910 },
           { label: "Pay by", cell: (b) => <span className={late(b) ? "late" : undefined}><Day date={b.due_date} /></span> },
-          { label: "State", cell: (b) => <BillState b={b} />, wide: true },
+          { label: "State", cell: (b) => <BillState b={b} />, from: 910 },
           { label: "Bill", right: true, cell: (b) => <Money value={b.total} muted={!!b.voided_at} /> },
           { label: "Left to pay", right: true, cell: (b) => <Money value={b.due} /> },
         ]}
@@ -110,15 +113,15 @@ function Suppliers({ q }: { q: string }) {
   if (!data) return <Loading />;
   const low = q.toLowerCase();
   const rows = data.filter((s) => !low || s.name.toLowerCase().includes(low) || s.phone.includes(low));
-  if (!rows.length) return <div className="card"><EmptyState flat icon={Truck} title={q ? `Nothing found for “${q}”` : "No suppliers yet"} hint="They are also added while you record a bill." /></div>;
+  if (!rows.length) return <div className="card"><EmptyState flat icon={Truck} title={q ? `Nothing found for “${q}”` : "No suppliers yet"} hint={q ? undefined : "They are also added while you enter a bill"} /></div>;
   return (
     <DataTable<Supplier>
       rows={rows}
       id={(s) => s.id}
       href={(s) => `/suppliers/${s.id}`}
       cols={[
-        { label: "Supplier", cell: (s) => <div className="flex items-center gap-12"><InitialsAvatar name={s.name} size={30} /><Two top={s.name} bottom={s.phone} /></div> },
-        { label: "PAN", cell: (s) => s.pan || <span className="ghost">–</span>, wide: true },
+        { label: "Supplier", width: "34%", cell: (s) => <div className="flex items-center gap-12"><InitialsAvatar name={s.name} size={30} /><Two top={s.name} bottom={s.phone || "No phone number"} /></div> },
+        { label: "PAN", cell: (s) => s.pan || <span className="ghost">–</span>, from: 910 },
         { label: "Last bill", cell: (s) => (s.last_bill ? <Day date={s.last_bill} /> : "–") },
         { label: "Bought so far", right: true, cell: (s) => <Money value={s.billed} /> },
         { label: "Late", right: true, cell: (s) => <Money value={s.overdue} late={s.overdue > 0} /> },
@@ -127,7 +130,7 @@ function Suppliers({ q }: { q: string }) {
       phone={(s) => (
         <>
           <InitialsAvatar name={s.name} />
-          <Two top={s.name} bottom={s.phone} />
+          <Two top={s.name} bottom={s.phone || "No phone number"} />
           <div className="text-sm"><Money value={s.due} late={s.overdue > 0} /></div>
         </>
       )}
@@ -140,7 +143,7 @@ export function SupplierView({ id }: { id: string }) {
   const panel = usePanel();
   const { can } = useSession();
   const [tab, setTab] = useParam("view", "bills");
-  if (error && !data) return <Failed error={error} retry={() => void refetch()} />;
+  if (error && !data) return <Failed title="Supplier" error={error} retry={() => void refetch()} back={{ href: "/bills?view=suppliers", label: "Go to Suppliers" }} />;
   if (!data) return <Loading title />;
   const { supplier: s, statement } = data;
   return (
@@ -152,8 +155,8 @@ export function SupplierView({ id }: { id: string }) {
         action={
           can("books.post") && (
             <>
-              <Button aria-label="Edit supplier" onClick={() => panel.record("supplier", { supplier: s })} className={css.square}><Pencil size={16} /></Button>
-              <Button icon={<Plus size={16} />} onClick={() => panel.record("bill", { supplier: s })}>New bill</Button>
+              <Button aria-label="Edit supplier" title="Edit supplier" onClick={() => panel.record("supplier", { supplier: s })} className="is-square"><Pencil size={16} /></Button>
+              <Button onClick={() => panel.record("bill", { supplier: s })}>Add bill</Button>
               {s.due > 0 && <Button variant="primary" onClick={() => panel.record("pay", { supplier: s })}>Pay {rs(s.due)}</Button>}
             </>
           )

@@ -16,7 +16,7 @@ const INK = {
 };
 const ACCENT = "#FFD369";
 const ACCENT_DEEP = "#F2B630";
-const LABEL_AT: Record<City, [number, number]> = { Kathmandu: [85.245, 27.752], Lalitpur: [85.335, 27.545], Bhaktapur: [85.468, 27.700] };
+const LABEL_AT: Record<City, [number, number]> = { Kathmandu: [85.384, 27.782], Lalitpur: [85.335, 27.545], Bhaktapur: [85.468, 27.700] };
 
 type Pick = City | "all";
 type Theme = keyof typeof STYLE;
@@ -31,8 +31,11 @@ const themeNow = (): Theme => (document.documentElement.dataset.theme === "dark"
 const CLEAR = "rgba(242,182,48,0)";
 const gradient = (p: number) => (p <= 0 ? ["step", ["line-progress"], CLEAR, 1, CLEAR] : ["step", ["line-progress"], ACCENT_DEEP, Math.min(p, 1), CLEAR]);
 
-/** onChoose fires the moment a city is picked; onPick fires once the map has finished leaving. */
-export default function CityMap({ venues, onChoose, onPick }: { venues: Venue[]; onChoose?: (c: Pick) => void; onPick: (c: Pick) => void }) {
+/**
+ * The valley, to pick a city from. onChoose comes the moment a city is picked, onLeft when the map is gone.
+ * calm: this person does not want things to move, so both come at once.
+ */
+export default function CityMap({ venues, onChoose, onLeft }: { venues: Venue[]; onChoose: (city: Pick, calm: boolean) => void; onLeft: () => void }) {
   const [hover, setHover] = useState<City | null>(null);
   const [leaving, setLeaving] = useState<Pick | null>(null);
   const [ready, setReady] = useState(false);
@@ -88,10 +91,11 @@ export default function CityMap({ venues, onChoose, onPick }: { venues: Venue[];
     if (leaving) return;
     setLeaving(c);
     setHover(c === "all" ? null : c);
-    onChoose?.(c);
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (map.current && !reduce) map.current.fitBounds(c === "all" ? VALLEY_BOUNDS : boundsOf([ringOf(c)]), { padding: padding(), duration: 950, essential: true });
-    window.setTimeout(() => onPick(c), reduce ? 0 : 1150);
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    onChoose(c, calm);
+    if (calm) { onLeft(); return; }
+    map.current?.fitBounds(c === "all" ? VALLEY_BOUNDS : boundsOf([ringOf(c)]), { padding: padding(), duration: 950, essential: true });
+    window.setTimeout(onLeft, 1150);
   };
   const chooseRef = useRef(choose);
   chooseRef.current = choose;
@@ -137,7 +141,8 @@ export default function CityMap({ venues, onChoose, onPick }: { venues: Venue[];
             if (t === "dark" && l.type === "line" && /waterway|river/.test(l.id)) m.setPaintProperty(l.id, "line-color", "#3E78A6");
             if (t === "dark" && l.type === "line" && /highway|road|motorway|trunk|primary/.test(l.id) && !/casing|tunnel/.test(l.id)) m.setPaintProperty(l.id, "line-color", "#8A7A52");
             if (l.type !== "symbol") continue;
-            if (/(label|place)_(city|state|country|village|other)/.test(l.id)) m.setLayoutProperty(l.id, "visibility", "none");
+            const place = window.innerWidth < 760 ? /(label|place)_/ : /(label|place)_(city|state|country|village|other)/;
+            if (place.test(l.id)) m.setLayoutProperty(l.id, "visibility", "none");
             else m.setPaintProperty(l.id, "text-opacity", 0.6);
           }
           const world: [number, number][] = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
@@ -246,13 +251,22 @@ export default function CityMap({ venues, onChoose, onPick }: { venues: Venue[];
     });
   }, [hover, ready]);
 
+  // The page behind it stands still and cannot be reached, and keeps the width it has with its scroll bar.
   useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const { body, documentElement: root } = document;
+    const site = document.querySelector<HTMLElement>(".site");
+    const bar = window.innerWidth - root.clientWidth;
+    body.style.overflow = "hidden";
+    body.style.paddingRight = bar ? `${bar}px` : "";
+    if (site) site.inert = true;
     panel.current?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") chooseRef.current("all"); };
     window.addEventListener("keydown", onKey);
-    return () => { document.body.style.overflow = prev; window.removeEventListener("keydown", onKey); };
+    return () => {
+      body.style.overflow = body.style.paddingRight = "";
+      if (site) site.inert = false;
+      window.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   const zoom = (d: number) => map.current?.zoomTo(map.current.getZoom() + d, { duration: 250 });
@@ -263,14 +277,11 @@ export default function CityMap({ venues, onChoose, onPick }: { venues: Venue[];
     <div className={`city-overlay${leaving ? " is-leaving" : ""}`} role="dialog" aria-modal="true" aria-labelledby="city-title">
       <div className={`city-stage${ready ? " is-ready" : ""}`}>
         <div ref={box} className="city-map" aria-label="Map of Kathmandu, Lalitpur and Bhaktapur" role="region" />
-        {failed && <p className="city-map-fail">The map could not load here. Pick a city from the list.</p>}
+        {failed && <p className="city-fail">The map could not be loaded. Pick a city from the list</p>}
 
         <div className="city-panel" ref={panel} tabIndex={-1}>
-          <header className="city-head">
-            <p className="eyebrow">Kathmandu Valley</p>
-            <h1 id="city-title" className="display-sm">Where is the celebration?</h1>
-            <p className="muted">Pick a city to see its venues. You can change it any time from the top bar.</p>
-          </header>
+          <h2 id="city-title" className="display-sm">Where is the celebration?</h2>
+          <p className="muted small">Pick a city to see its venues. You can change it later under Where.</p>
           <ul className="city-list">
             {CITIES.map((c) => {
               const s = stats(c);
@@ -285,10 +296,10 @@ export default function CityMap({ venues, onChoose, onPick }: { venues: Venue[];
                     onBlur={() => setHover(null)}
                     onClick={() => choose(c)}
                   >
-                    <MapPin size={18} strokeWidth={1.5} aria-hidden />
-                    <span className="city-option-text">
+                    <MapPin size={20} strokeWidth={1.5} aria-hidden />
+                    <span>
                       <strong>{c}</strong>
-                      <span className="muted">{s.n} {s.n === 1 ? "venue" : "venues"} · from <span className="mono">{npr(s.from)}</span> / plate</span>
+                      <small>{s.n} {s.n === 1 ? "venue" : "venues"}{s.n > 0 && <>, from {npr(s.from)} a plate</>}</small>
                     </span>
                     <ArrowRight size={16} strokeWidth={1.5} aria-hidden className="city-go" />
                   </button>
@@ -297,9 +308,9 @@ export default function CityMap({ venues, onChoose, onPick }: { venues: Venue[];
             })}
             <li>
               <button type="button" className="city-option city-all" onClick={() => choose("all")}>
-                <span className="city-option-text">
+                <span>
                   <strong>Whole valley</strong>
-                  <span className="muted">All {venues.length} venues</span>
+                  <small>All {venues.length} venues</small>
                 </span>
                 <ArrowRight size={16} strokeWidth={1.5} aria-hidden className="city-go" />
               </button>

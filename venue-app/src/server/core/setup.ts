@@ -1,9 +1,10 @@
 import { PROFILE_CATEGORY, debitNormal, type AccountCategory, type AccountProfile, type SystemKey } from "@/shared/types";
+import { formatBS } from "@/shared/dates";
 import { rs } from "@/shared/money";
 import type * as S from "@/shared/schemas";
 import { sql, type Ctx, type Tx } from "./db";
 import { AppError, notFound } from "./errors";
-import { audit, post, systemAccounts, type LineIn, type Posted } from "./ledger";
+import { audit, ensurePeriod, ensureToday, post, systemAccounts, todayFor, type LineIn, type Posted } from "./ledger";
 
 type Row = [code: string, name: string, profile: AccountProfile, key: SystemKey | null, description: string];
 
@@ -43,6 +44,7 @@ export const DEFAULT_CHART: Row[] = [
   ["5107", "Bank & Wallet Charges", "Operating Expense", "bank_charges", "Transfer fees, wallet settlement fees"],
   ["5108", "Salaries", "Operating Expense", null, "Monthly staff salaries"],
   ["5109", "Rent", "Operating Expense", null, "Land or building rent"],
+  ["5110", "Decoration & Services", "Operating Expense", null, "Flowers, decorators, DJ, photographers hired for an event"],
   ["5901", "Other Expense", "Other Expense", "other_expense", "Anything that fits nowhere else; cash found short"],
   ["5902", "Bad Debts", "Other Expense", "bad_debts", "Customer dues that will never be collected"],
 ];
@@ -73,6 +75,17 @@ export async function saveAccount(tx: Tx, ctx: Ctx, v: S.In<typeof S.account> & 
   const a = await tx.one<{ id: number }>(sql`insert into accounts (tenant_id, code, name, category, profile, description) values (${ctx.tenantId}, ${v.code}, ${v.name}, ${category}, ${v.profile}, ${v.description}) returning id`);
   await audit(tx, ctx, "Added account", `${v.name} (${v.profile})`, "account", a.id);
   return a;
+}
+
+/** Moves the first day of the books. Possible until the first entry; the database refuses it afterwards. */
+export async function setBooksOpen(tx: Tx, ctx: Ctx, day: string): Promise<{ ok: true }> {
+  if (day > todayFor(ctx)) throw new AppError("FUTURE_DATE", "The books cannot start in the future.", 422, { fields: { date: "The books cannot start in the future" } });
+  if (await tx.maybe(sql`select 1 from journal_entries where tenant_id = ${ctx.tenantId} limit 1`)) throw new AppError("BOOKS_STARTED", "The first day can no longer change, because the books already have entries.", 409);
+  await tx.run(sql`select app.set_books_open(${day})`);
+  await ensurePeriod(tx, ctx, day);
+  await ensureToday(tx, ctx);
+  await audit(tx, ctx, "Changed the first day of the books", formatBS(day), "venue", ctx.tenantId);
+  return { ok: true };
 }
 
 /**

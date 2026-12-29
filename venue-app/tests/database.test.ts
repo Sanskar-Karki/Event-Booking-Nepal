@@ -1,6 +1,6 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { venue, ago, code, makeEvent, opened, R, today, type Venue } from "./helpers";
+import { venue, ago, code, makeEvent, opened, owner, R, today, type Venue } from "./helpers";
 import { write } from "@/server/core/db";
 import { addDays } from "@/shared/dates";
 import * as ev from "@/server/core/events";
@@ -19,6 +19,8 @@ beforeAll(async () => {
     await write(v.ctx, (tx) => money.expense(tx, v.ctx, S.expense.parse({ date: ago(3), accountId: v.acc("Main Cash"), lines: [{ accountId: v.acc("Daily Supplies"), description: "Ice", net: R(500) }] })));
   raw = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await raw.connect();
+  for (const v of [a, b])
+    await attack(v, [`insert into halls (tenant_id, name) values ($1, 'Grand Hall')`, [v.id]], [`insert into price_items (tenant_id, kind, name, price) values ($1, 'menu', 'Gold', 120000)`, [v.id]], [`insert into calendar_days (tenant_id, day, wedding) values ($1, $2, true)`, [v.id, today]]);
 });
 afterAll(() => raw.end());
 
@@ -97,7 +99,7 @@ describe("the ledger cannot be corrupted", () => {
 });
 
 describe("venues cannot see or touch each other", () => {
-  const tables = ["journal_entries", "journal_lines", "accounts", "audit_log", "periods", "tax_rates", "memberships", "tenants", "voucher_counters"];
+  const tables = ["journal_entries", "journal_lines", "accounts", "audit_log", "periods", "tax_rates", "memberships", "tenants", "voucher_counters", "halls", "price_items", "calendar_days"];
   it("shows each venue only its own rows", async () => {
     for (const t of tables) {
       await raw.query("begin");
@@ -112,12 +114,28 @@ describe("venues cannot see or touch each other", () => {
   it("shows nothing when no venue is selected", async () => {
     for (const t of tables) expect((await raw.query(`select 1 from ${t}`)).rowCount, t).toBe(0);
   });
+  // so a table added later cannot be forgotten
+  it("has row security on every table, and a rule by venue wherever the app may read", async () => {
+    const { rows } = await owner.query<{ name: string; locked: boolean; readable: boolean; rules: string | null }>(`
+      select c.relname as name, c.relrowsecurity as locked,
+        has_table_privilege('mandap_app', c.oid, 'select') or has_any_column_privilege('mandap_app', c.oid, 'select') as readable,
+        (select string_agg(coalesce(pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid)), ' | ') from pg_policy p where p.polrelid = c.oid) as rules
+      from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and c.relname <> 'schema_migrations'`);
+    expect(rows.length).toBeGreaterThan(25);
+    expect(rows.filter((t) => !t.locked).map((t) => t.name)).toEqual([]);
+    expect(rows.filter((t) => t.readable && !t.rules?.includes("app.tenant_id()")).map((t) => t.name)).toEqual([]);
+  });
   it("refuses to write into another venue", async () => {
     expect(await attack(a, entry(b))).toBe("42501");
     expect(await attack(a, [`insert into suppliers (tenant_id, name) values ($1, 'x')`, [b.id]])).toBe("42501");
   });
   it("refuses a line that points at another venue's account", async () => {
     expect(await attack(a, entry(a), [`insert into journal_lines (tenant_id, entry_id, line_no, entry_date, account_id, debit) values ($1, (select max(id) from journal_entries), 1, now(), $2, 1000)`, [a.id, b.acc("Main Cash")]])).toBe("MA005");
+  });
+  it("refuses a booking in another venue's hall", async () => {
+    expect(await attack(a, [`insert into events (tenant_id, booking_ref, event_ref, customer_name, event_type, event_date, hall_id) select $1, 'X-1', 'X-1', 'x', 'Wedding', $2, max(id) from halls`, [a.id, today]])).toBe("OK");
+    const theirs = (await owner.query("select id from halls where tenant_id = $1", [b.id])).rows[0].id;
+    expect(await attack(a, [`insert into events (tenant_id, booking_ref, event_ref, customer_name, event_type, event_date, hall_id) values ($1, 'X-2', 'X-2', 'x', 'Wedding', $2, $3)`, [a.id, today, theirs]])).toBe("23503");
   });
   it("hides password hashes, sessions and sign-in attempts", async () => {
     expect(await attack(a, ["select password_hash from users"])).toBe("42501");
@@ -146,6 +164,22 @@ describe("closing a month", () => {
     expect(await post(opened)).toBe("OK");
     expect(await attack(v, [`update periods set status = 'closed' where $1::date between start_date and end_date`, [today]])).toBe("MA011");
     expect(await attack(v, [`update periods set end_date = end_date - 1`])).toBe("MA004");
+  });
+});
+
+describe("double booking is impossible in the database itself", () => {
+  const put = (ref: string, shift: string, status = "confirmed"): [string, unknown[]] => [
+    `insert into events (tenant_id, booking_ref, event_ref, customer_name, event_type, event_date, hall_id, shift, status) values ($1, $2, $2, 'x', 'Wedding', '2027-02-02', (select min(id) from halls), $3, $4)`,
+    [b.id, ref, shift, status],
+  ];
+  it("refuses a second booking for the same hall and time, however it is written", async () => {
+    expect(await attack(b, put("D-1", "Evening"))).toBe("OK");
+    expect(await attack(b, put("D-2", "evening"))).toBe("23P01");
+    expect(await attack(b, put("D-3", "Whole day"))).toBe("23P01");
+    expect(await attack(b, put("D-4", ""))).toBe("23P01");
+    expect(await attack(b, put("D-5", "Evening", "cancelled"))).toBe("OK");
+    expect(await attack(b, put("D-6", "Morning", "tentative"))).toBe("OK");
+    expect(await attack(b, [`update events set status = 'confirmed' where booking_ref = 'D-5'`])).toBe("23P01");
   });
 });
 

@@ -444,7 +444,7 @@ export function seed(today: Date): SeedData {
 
     // Supplier bills (direct credit purchases), settlements, daily expenses, transfers – spread over ~75 days
     const accountant = tenant.id === "t1" ? "Bishnu Adhikari" : "Sunita Poudel";
-    const kitchen = tenant.id === "t1" ? "Dil Kumar Rai" : "Anish (Pokhara desk)";
+    const kitchen = tenant.id === "t1" ? "Dil Kumar Rai" : "Anish Baral";
     const at = (date: string, h = 10) => `${date}T${String(h).padStart(2, "0")}:${String(Math.floor(rand() * 60)).padStart(2, "0")}:00`;
     const SUPPLIERS = [
       { name: "Kalimati Traders", phone: "9851012345", category: ACC.food, items: "Vegetables 180 kg, onions 60 kg, potatoes 90 kg" },
@@ -590,7 +590,7 @@ export function seed(today: Date): SeedData {
       { id: "u4", name: "Bishnu Adhikari", role: "Accountant" },
     ],
     t2: [
-      { id: "u7", name: "Anish (Pokhara desk)", role: "Front desk" },
+      { id: "u7", name: "Anish Baral", role: "Front desk" },
       { id: "u6", name: "Sunita Poudel", role: "Manager" },
     ],
   };

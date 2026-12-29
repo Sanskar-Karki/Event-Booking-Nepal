@@ -1,9 +1,10 @@
-import { formatBS } from "@/shared/dates";
+import { formatBS, toBS } from "@/shared/dates";
 import { rs, split, taxOn } from "@/shared/money";
 import type * as S from "@/shared/schemas";
 import type { EventStatus } from "@/shared/types";
 import { sql, type Ctx, type Tx } from "./db";
 import { AppError, notFound } from "./errors";
+import { claim, findPlace, placeText, type Place } from "./places";
 import { reverse } from "./reverse";
 import { audit, moneyAccount, post, systemAccounts, todayFor, type LineIn, type Posted } from "./ledger";
 
@@ -16,6 +17,11 @@ export interface EventRow {
   customer_pan: string;
   event_type: string;
   event_date: string;
+  shift: string;
+  hall: string;
+  hall_id: number | null;
+  guests: number;
+  hold_until: string | null;
   hall_amount: number;
   catering_amount: number;
   service_amount: number;
@@ -28,7 +34,7 @@ export interface EventRow {
 }
 
 /** Locks the event so two people working on it at the same moment take turns */
-async function lock(tx: Tx, ctx: Ctx, id: number): Promise<EventRow> {
+export async function lock(tx: Tx, ctx: Ctx, id: number): Promise<EventRow> {
   const e = await tx.maybe<EventRow>(sql`select * from events where tenant_id = ${ctx.tenantId} and id = ${id} for update`);
   if (!e) throw notFound("This event");
   return e;
@@ -43,7 +49,7 @@ export async function eventBalances(tx: Tx, ctx: Ctx, id: number) {
     where l.tenant_id = ${ctx.tenantId} and l.event_id = ${id}`);
 }
 
-const who = (e: EventRow) => `${e.customer_name} (${e.booking_ref})`;
+export const who = (e: Pick<EventRow, "customer_name" | "booking_ref">) => `${e.customer_name} (${e.booking_ref})`;
 
 // ---------- create / edit ----------
 
@@ -58,23 +64,32 @@ async function vatFor(tx: Tx, ctx: Ctx, taxable: number, given?: number): Promis
 const taxableOf = (v: S.In<typeof S.eventUpdate>) => {
   const n = v.hallAmount + v.cateringAmount + v.serviceAmount - v.discount;
   if (n < 0) throw new AppError("DISCOUNT_TOO_BIG", "The discount is larger than the price.");
+  const services = v.services?.length ? v.services.reduce((a, s) => a + s.amount, 0) : v.serviceAmount;
+  if (services !== v.serviceAmount) throw new AppError("SERVICES_SUM", `The services add up to ${rs(services)}, not ${rs(v.serviceAmount)}.`);
   return n;
 };
 
+/** The last day a date is kept for a family that is still deciding. From the next morning it is free again. */
+export function holdDay(ctx: Ctx, until: string | null | undefined, eventDate: string): string | null {
+  if (!until) return null;
+  if (until < todayFor(ctx)) throw new AppError("HOLD_OVER", "The hold has to end today or later.");
+  if (until >= eventDate) throw new AppError("HOLD_LATE", "The hold has to end before the day of the event.");
+  return until;
+}
+
 export async function createEvent(tx: Tx, ctx: Ctx, v: S.In<typeof S.eventCreate>): Promise<{ id: number }> {
   const vat = await vatFor(tx, ctx, taxableOf(v), v.vatAmount);
-  let { bookingRef, eventRef } = v;
-  if (!bookingRef) {
-    // events typed in by hand get their own running number, separate from the booking system's
-    const n = await tx.one<{ n: number }>(sql`select app.next_event_no() as n`);
-    bookingRef = `E-${String(n.n).padStart(4, "0")}`;
-  }
-  if (!eventRef) eventRef = bookingRef;
+  const place = await findPlace(tx, ctx, v);
+  await claim(tx, ctx, place, v.eventDate);
+  const holdUntil = v.status === "tentative" ? holdDay(ctx, v.holdUntil, v.eventDate) : null;
+  const bookingRef = v.bookingRef || (await tx.one<{ ref: string }>(sql`select app.next_booking_ref(${toBS(todayFor(ctx)).year}::integer) as ref`)).ref;
+  const eventRef = v.eventRef || bookingRef;
   const e = await tx.one<{ id: number }>(sql`
-    insert into events (tenant_id, booking_ref, event_ref, customer_name, customer_phone, customer_pan, event_type, event_date, shift, hall, guests, hall_amount, catering_amount, service_amount, discount, vat_amount, status, notes)
-    values (${ctx.tenantId}, ${bookingRef}, ${eventRef}, ${v.customerName}, ${v.customerPhone}, ${v.customerPan}, ${v.eventType}, ${v.eventDate}, ${v.shift}, ${v.hall}, ${v.guests},
-      ${v.hallAmount}, ${v.cateringAmount}, ${v.serviceAmount}, ${v.discount}, ${vat}, ${v.status}, ${v.notes}) returning id`);
-  await audit(tx, ctx, "Added event", `${v.eventType} for ${v.customerName} on ${formatBS(v.eventDate)}`, "event", e.id);
+    insert into events (tenant_id, booking_ref, event_ref, customer_name, customer_phone, customer_pan, event_type, event_date, shift, hall, hall_id, guests, hall_amount, catering_amount, service_amount, discount, vat_amount,
+      menu, plate_rate, services, status, hold_until, notes)
+    values (${ctx.tenantId}, ${bookingRef}, ${eventRef}, ${v.customerName}, ${v.customerPhone}, ${v.customerPan}, ${v.eventType}, ${v.eventDate}, ${place.shift}, ${place.hall}, ${place.hallId}, ${v.guests},
+      ${v.hallAmount}, ${v.cateringAmount}, ${v.serviceAmount}, ${v.discount}, ${vat}, ${v.menu ?? ""}, ${v.plateRate ?? 0}, ${JSON.stringify(v.services ?? [])}, ${v.status}, ${holdUntil}, ${v.notes}) returning id`);
+  await audit(tx, ctx, v.status === "tentative" ? "Held a date" : "Added booking", `${v.eventType} for ${v.customerName}: ${placeText(place, v.eventDate)}${holdUntil ? `, on hold until ${formatBS(holdUntil)}` : ""}`, "event", e.id);
   return e;
 }
 
@@ -85,12 +100,25 @@ export async function updateEvent(tx: Tx, ctx: Ctx, id: number, v: S.In<typeof S
   const moneyChanged = v.hallAmount !== e.hall_amount || v.cateringAmount !== e.catering_amount || v.serviceAmount !== e.service_amount || v.discount !== e.discount || vat !== e.vat_amount;
   if (e.status === "completed" && (moneyChanged || v.eventDate !== e.event_date))
     throw new AppError("EVENT_COMPLETED", "This event is completed, so its amount and date are fixed. Add an extra charge, give a credit note, or undo the completion.", 409);
-  await tx.run(sql`
-    update events set customer_name = ${v.customerName}, customer_phone = ${v.customerPhone}, customer_pan = ${v.customerPan}, event_type = ${v.eventType}, event_date = ${v.eventDate}, shift = ${v.shift},
-      hall = ${v.hall}, guests = ${v.guests}, hall_amount = ${v.hallAmount}, catering_amount = ${v.cateringAmount}, service_amount = ${v.serviceAmount}, discount = ${v.discount}, vat_amount = ${vat}, notes = ${v.notes}, updated_at = now()
-    where tenant_id = ${ctx.tenantId} and id = ${id}`);
   const total = taxable + vat;
-  await audit(tx, ctx, "Changed event", total === e.total ? who(e) : `${who(e)}: agreed amount ${rs(e.total)} → ${rs(total)}`, "event", id, { before: e, after: v });
+  // a price that has been agreed can go up at the desk, but only someone who answers for the books can bring it down
+  if (total < e.total && !ctx.can("events.manage")) throw new AppError("PRICE_DOWN", `The agreed price is ${rs(e.total)}. Only the owner, a manager or the accountant can lower it.`, 403);
+  const before: Place = { hallId: e.hall_id, hall: e.hall, shift: e.shift };
+  let place = await findPlace(tx, ctx, v);
+  const moved = place.hall !== e.hall || place.shift !== e.shift || v.eventDate !== e.event_date || (!!v.hallId && v.hallId !== e.hall_id);
+  if (!moved) place = before;
+  else if (e.status !== "cancelled") await claim(tx, ctx, place, v.eventDate, id);
+  await tx.run(sql`
+    update events set customer_name = ${v.customerName}, customer_phone = ${v.customerPhone}, customer_pan = ${v.customerPan}, event_type = ${v.eventType}, event_date = ${v.eventDate}, shift = ${place.shift},
+      hall = ${place.hall}, hall_id = ${place.hallId}, guests = ${v.guests}, hall_amount = ${v.hallAmount}, catering_amount = ${v.cateringAmount}, service_amount = ${v.serviceAmount}, discount = ${v.discount}, vat_amount = ${vat},
+      menu = coalesce(${v.menu ?? null}, menu), plate_rate = coalesce(${v.plateRate ?? null}, plate_rate), services = coalesce(${v.services ? JSON.stringify(v.services) : null}, services), notes = ${v.notes}, updated_at = now()
+    where tenant_id = ${ctx.tenantId} and id = ${id}`);
+  const changes = [
+    ...(moved ? [`${placeText(before, e.event_date)} → ${placeText(place, v.eventDate)}`] : []),
+    ...(v.guests !== e.guests ? [`guests ${e.guests} → ${v.guests}`] : []),
+    ...(total !== e.total ? [`agreed amount ${rs(e.total)} → ${rs(total)}`] : []),
+  ];
+  await audit(tx, ctx, moved ? "Moved booking" : "Changed booking", [who(e), changes.join("; ")].filter(Boolean).join(": "), "event", id, { before: e, after: v });
   return { id };
 }
 
@@ -136,12 +164,13 @@ export async function collect(tx: Tx, ctx: Ctx, id: number, v: S.In<typeof S.col
       { account: acc.advances, credit: v.amount - toReceivable, eventId: id },
     ],
   });
-  if (e.status === "tentative") await tx.run(sql`update events set status = 'confirmed', updated_at = now() where tenant_id = ${ctx.tenantId} and id = ${id}`);
+  // money on the table is what confirms a date that was only on hold
+  if (e.status === "tentative") await tx.run(sql`update events set status = 'confirmed', hold_until = null, updated_at = now() where tenant_id = ${ctx.tenantId} and id = ${id}`);
   await audit(tx, ctx, "Took payment", `${rs(v.amount)} from ${who(e)} into ${into?.name ?? "opening balance"}`, "entry", p.id);
   return p;
 }
 
-// ---------- completion: income is recognised here, once ----------
+// ---------- completion: income counts from here, once ----------
 
 export async function complete(tx: Tx, ctx: Ctx, id: number, v: S.In<typeof S.complete>): Promise<Posted & { already: boolean }> {
   const e = await lock(tx, ctx, id);
@@ -179,8 +208,8 @@ export async function complete(tx: Tx, ctx: Ctx, id: number, v: S.In<typeof S.co
     ],
   });
   await salesDocument(tx, ctx, "invoice", p, date, e, e.taxable, e.vat_amount, "", v.billBookNo);
-  await tx.run(sql`update events set status = 'completed', recognition_no = ${n}, updated_at = now() where tenant_id = ${ctx.tenantId} and id = ${id}`);
-  await audit(tx, ctx, "Completed event", `${who(e)}: ${rs(e.total)} recognised as income, ${rs(e.total - applied)} still to collect`, "event", id);
+  await tx.run(sql`update events set status = 'completed', hold_until = null, recognition_no = ${n}, updated_at = now() where tenant_id = ${ctx.tenantId} and id = ${id}`);
+  await audit(tx, ctx, "Completed event", `${who(e)}: ${rs(e.taxable)} counted as income, ${rs(e.total - applied)} still to collect`, "event", id);
   return { ...p, already: false };
 }
 
@@ -302,7 +331,7 @@ export async function cancel(tx: Tx, ctx: Ctx, id: number, reason: string): Prom
   if (e.status === "cancelled") return { held: advances };
   if (e.status === "completed") throw new AppError("EVENT_COMPLETED", "This event is completed. Undo the completion first, then cancel.", 409);
   await tx.run(sql`update events set status = 'cancelled', updated_at = now() where tenant_id = ${ctx.tenantId} and id = ${id}`);
-  await audit(tx, ctx, "Cancelled event", `${who(e)} – ${reason}${advances ? `. ${rs(advances)} still held` : ""}`, "event", id);
+  await audit(tx, ctx, "Cancelled booking", `${who(e)} – ${reason}${advances ? `. ${rs(advances)} still held` : ""}`, "event", id);
   return { held: advances };
 }
 
@@ -324,11 +353,13 @@ export async function cancelAndSettle(tx: Tx, ctx: Ctx, id: number, v: S.In<type
 export async function reinstate(tx: Tx, ctx: Ctx, id: number, reason: string): Promise<{ id: number }> {
   const e = await lock(tx, ctx, id);
   if (e.status !== "cancelled") throw new AppError("NOT_CANCELLED", "This event is not cancelled.", 409);
+  // the hall may have been given to someone else since
+  await claim(tx, ctx, { hallId: e.hall_id, hall: e.hall, shift: e.shift }, e.event_date, id);
   // an advance kept as a cancellation charge belongs to the customer again, so it counts towards the bill
   const kept = await tx.many<{ id: number }>(sql`select id from journal_entries j where tenant_id = ${ctx.tenantId} and event_id = ${id} and type = 'forfeit' and not exists (select 1 from journal_entries r where r.tenant_id = j.tenant_id and r.reversal_of = j.id) order by id`);
   for (const k of kept) await reverse(tx, ctx, k.id, { reason: `Event brought back – ${reason}` });
-  await tx.run(sql`update events set status = 'confirmed', updated_at = now() where tenant_id = ${ctx.tenantId} and id = ${id}`);
-  await audit(tx, ctx, "Reinstated event", `${who(e)} – ${reason}`, "event", id);
+  await tx.run(sql`update events set status = 'confirmed', hold_until = null, updated_at = now() where tenant_id = ${ctx.tenantId} and id = ${id}`);
+  await audit(tx, ctx, "Brought back booking", `${who(e)} – ${reason}`, "event", id);
   return { id };
 }
 

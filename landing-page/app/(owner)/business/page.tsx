@@ -1,167 +1,163 @@
 import type { Metadata } from "next";
-import { site } from "@/lib/site";
-import { ArrowDown, CalendarDays, FileBarChart, Receipt, Wallet } from "lucide-react";
+import Image from "next/image";
+import HallWeeks from "@/components/HallWeeks";
+import { ArrowDown, Plus } from "lucide-react";
+import Shot, { HeroShot, type Pair } from "@/components/owner/Shot";
 import Story, { type Step } from "@/components/owner/Story";
-import ProfitChart from "@/components/owner/ProfitChart";
-import {
-  BookingDetail, EnquiryVisual, ExpenseBreakdown, ExpenseVisual, HallTimeline, HoldVisual,
-  MarginVisual, Payables, PnL, ReceiptVisual, Receivables, ScheduleVisual,
-} from "@/components/owner/visuals";
-import { months, novExpenses, novIncome } from "@/lib/owner-demo";
-import { npr } from "@/lib/venues";
+import { app } from "@/lib/app-pictures";
+import { demo, site, start } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Venue booking & accounting software",
-  description: "One app for venue owners: enquiries, availability, bookings, advances, expenses, profit and loss, and money owed, all connected.",
+  title: "Sewa for Business: bookings and accounts for party palaces",
+  description: "One app for party palaces in Nepal: a calendar with morning and evening for every hall, bookings, advances, supplier bills, profit per event and the books, in Nepali dates.",
   alternates: { canonical: "/business" },
 };
 
-const faqs = [
-  ["Do I need to list my venue on Sewa to use the software?", "No. You can use the booking and accounting tools on their own. Listing your venue is optional and brings in booking requests from customers."],
-  ["Can I manage more than one hall?", "Yes. Each hall, lawn or room gets its own calendar, and reports can be seen per space or for the whole venue."],
-  ["How are advances and balances tracked?", "When you record an advance it is saved as income against that booking. The remaining balance shows on the booking until it is paid."],
-  ["Can my staff use it?", "Yes. Add staff accounts and choose what each person can see, so a manager can take bookings without seeing the full accounts."],
-  ["Can I export my accounts?", "Yes. Reports export to Excel and PDF for your accountant."],
-];
+const phone = (of: Pair, alt: string) => <Shot of={of} alt={alt} sizes="(max-width: 1023px) 300px, 340px" />;
 
 const steps: Step[] = [
-  { kicker: "Enquiry", title: "A customer asks about a date", text: "Requests from your Sewa listing, phone calls and walk-ins land in one inbox, with the date, event and guest count already filled in.", visual: <EnquiryVisual /> },
-  { kicker: "Availability", title: "Check the calendar and hold the date", text: "See every hall at a glance. Put a hold on the date while the family decides, with an expiry so it frees itself if they don’t.", visual: <HoldVisual /> },
-  { kicker: "Payment", title: "Take the advance, print the receipt", text: "Record the advance in a few taps. The receipt is ready to share and the money is already in your income for the month.", visual: <ReceiptVisual /> },
-  { kicker: "Planning", title: "Plan the day", text: "A run sheet for setup, kitchen and service, with who is doing what. Everyone on staff sees the same plan.", visual: <ScheduleVisual /> },
-  { kicker: "Expenses", title: "Pay vendors against the event", text: "Decor, food, wages and generator fuel are filed against this wedding, so nothing gets lost in a general pile of bills.", visual: <ExpenseVisual /> },
-  { kicker: "Result", title: "See what the event earned", text: "When the balance is paid the event closes and you see its margin straight away. Then it rolls into your monthly reports.", visual: <MarginVisual /> },
+  {
+    title: "A family calls about a date",
+    text: "Open the day and see which halls are free in the morning and in the evening, and what each of them costs. Wedding dates stand out in yellow.",
+    shot: phone(app.story.day, "One day in the calendar, with every hall, what is free and its price"),
+  },
+  {
+    title: "Hold it while they decide",
+    text: "Nobody else can take the hall until the day you choose. If the family has not decided by then, the date is free again by itself.",
+    shot: phone(app.story.hold, "The form that holds the Grand Hall for the evening of 20 Magh"),
+  },
+  {
+    title: "Take the advance",
+    text: "In cash, at the bank, by eSewa or by Khalti. The receipt is ready to print. The money is kept apart, because it is not income until the event has taken place.",
+    shot: phone(app.story.advance, "An advance of Rs 2,30,000, paid into the bank account"),
+    paper: <Image src={app.paper.receipt} alt="" sizes="300px" quality={90} />,
+  },
+  {
+    title: "Tell the kitchen what to cook",
+    text: "The kitchen sees the dishes, the number of guests and the hall for the next 14 days. It never sees a price.",
+    shot: phone(app.story.kitchen, "The list for the kitchen, with dishes and the number of plates"),
+  },
+  {
+    title: "Put the costs where they belong",
+    text: "Flowers, vegetables, wages, gas. Name the event on the bill, and the cost counts for that event.",
+    shot: phone(app.story.bill, "A bill for stage flowers, entered for this wedding"),
+  },
+  {
+    title: "See what the event earned",
+    text: "Income, costs and profit of this one wedding. The same page adds up all the events of the month.",
+    shot: phone(app.story.profit, "Profit per event: income Rs 8,14,500, costs Rs 3,63,500, profit Rs 4,51,000"),
+  },
 ];
 
-const nov = months.find((m) => m.m === "Nov")!;
-const oct = months.find((m) => m.m === "Oct")!;
-const pct = (a: number, b: number) => `${a >= b ? "+" : "−"}${Math.abs(Math.round(((a - b) / b) * 100))}%`;
+const bookings = [
+  ["No double bookings", "A hall that is booked or on hold cannot be given away again, even when two people press Save at the same moment."],
+  ["Prices you set once", "Halls, menus by the plate, and services such as decoration or a DJ. The booking adds them up and shows the advance to ask for."],
+  ["Wedding dates", "Mark the saait days yourself. If you charge more on them, the extra is added to the price of the hall."],
+  ["Families you know", "Type a name and the app offers the families who booked before, with their phone number and last event."],
+  ["When plans change", "Another date, another hall or more guests: the price follows. The front desk cannot lower a price that was agreed."],
+  ["The right view for everyone", "Owner, manager, accountant, front desk and kitchen each see what their work needs, and nothing more."],
+];
+
+const accounts = [
+  ["Income on the right day", "An advance is not income yet. It counts when the event is completed, so no month looks better than it was."],
+  ["Every rupee has a place", "Cash, bank, eSewa and Khalti are kept apart. Count the drawer and see what each person took in today."],
+  ["Suppliers", "Every bill, what is left to pay and until when, and a statement for each supplier."],
+  ["VAT and TDS", "Kept while you enter bills and events, with the registers your accountant asks for."],
+  ["Months that stay closed", "The app says what is still open. After that only the owner can open the month again, and has to say why."],
+  ["Reports on paper", "Profit and loss, balance sheet, cash flow and trial balance. Print them on A4 or download them for Excel."],
+];
+
+const questions = [
+  ["Does my venue have to be on the public list?", "No. The app works without it. The list for guests is a separate part of Sewa."],
+  ["I have several halls, or a second venue. Does that work?", "Yes. A venue can have as many halls and lawns as it needs, each sold by the morning, the evening or the whole day. If you run more than one venue, one login opens all of them."],
+  ["What happens to the advance when a family cancels?", "You decide. Give it back, keep a part of it as your terms say, or keep all of it. The books follow what you choose."],
+  ["Can my accountant use it?", "Yes. Accountants get a login of their own, which opens all the books but not your settings. Every report can also be printed or downloaded for Excel."],
+  ["Nepali or English dates?", "Nepali dates come first, with the English date beside them. The financial year runs from Shrawan to Ashadh."],
+  ["Does it replace my VAT bill book?", "No. The VAT bill still comes from your approved bill book or billing software. The app prints receipts and statements, and keeps the number of the bill with the event."],
+  ["Can another venue see my data?", "No. Every venue sees only its own bookings, customers and money. The database itself refuses everything else."],
+  ["What happens when the trial is over?", "Everything you entered can still be opened, printed and downloaded. To enter new things, your venue needs a plan."],
+];
+
+const Claims = ({ of }: { of: string[][] }) => <dl className="claims">{of.map(([name, text]) => <div key={name}><dt>{name}</dt><dd>{text}</dd></div>)}</dl>;
 
 export default function BusinessPage() {
-  const inc = novIncome.reduce((a, e) => a + e.amt, 0);
-  const exp = novExpenses.reduce((a, e) => a + e.amt, 0);
-
   return (
     <>
-      {/* 1. hero: the product up front */}
-      <section className="biz-top wrap">
-        <div className="biz-hero-text reveal">
-          <p className="eyebrow">Sewa for Business</p>
-          <h1 className="display">Bookings and accounts in one app</h1>
-          <p className="lead">From the first enquiry to the month’s profit. Every booking you take updates your calendar, your income and your reports on its own.</p>
+      <section className="wrap hero">
+        <h1 className="display">Bookings and accounts in one app</h1>
+        <div className="hero-side">
+          <p className="lead">Made for party palaces in Nepal: halls sold by the morning and the evening, Nepali dates, and books that fill themselves in while the front desk works.</p>
           <div className="actions">
-            <a href="#contact" className="btn btn-primary">Request a demo</a>
-            <a href="#story" className="btn btn-secondary">See how it works <ArrowDown size={16} strokeWidth={1.5} aria-hidden /></a>
+            <a href={start.href} className="btn btn-primary">{start.label}</a>
+            <a href="#how" className="btn btn-secondary">See how it works<ArrowDown size={16} strokeWidth={1.5} aria-hidden /></a>
           </div>
         </div>
-        <div className="biz-collage" aria-hidden>
-          <div className="collage-a"><HallTimeline /></div>
-          <div className="collage-b"><BookingDetail /></div>
-          <div className="collage-c"><ReceiptVisual /></div>
-        </div>
+        <figure>
+          <div className="hero-stage"><HeroShot {...app.calendar} alt="The calendar of the app for one month, with four halls and every morning and evening" /></div>
+          <figcaption>One month of a venue with four halls. The left half of a day is the morning, the right half the evening, and a yellow day is a wedding date.</figcaption>
+        </figure>
       </section>
 
-      <nav className="biz-tabs wrap" aria-label="On this page">
-        <a href="#story"><span className="mono">01</span>How a booking flows</a>
-        <a href="#bookings"><CalendarDays size={16} strokeWidth={1.5} aria-hidden />Booking management</a>
-        <a href="#accounts"><Wallet size={16} strokeWidth={1.5} aria-hidden />Accounting and finance</a>
-        <a href="#faq"><FileBarChart size={16} strokeWidth={1.5} aria-hidden />Questions</a>
-      </nav>
-
-      {/* 2. scroll story */}
-      <section id="story" className="wrap section story-section">
-        <header className="section-intro reveal">
-          <p className="eyebrow">How a booking flows</p>
+      <section id="how" className="wrap part">
+        <header className="part-head">
           <h2 className="display-sm">From the first call to the final profit</h2>
-          <p className="lead">Follow one wedding through Sewa. Scroll, and the screen on the right follows along.</p>
+          <p className="lead">One wedding, followed through the app</p>
         </header>
         <Story steps={steps} />
       </section>
 
-      {/* 3. booking management */}
-      <section id="bookings" className="wrap section">
-        <header className="section-intro reveal">
-          <p className="eyebrow">Booking management</p>
-          <h2 className="display-sm">Every hall, every date, every customer</h2>
-          <p className="lead">One timeline for all your spaces. Click any booking for the customer, the guest count, the run sheet and what is still owed.</p>
-        </header>
-        <div className="reveal"><HallTimeline /></div>
-        <div className="bm-grid">
-          <div className="reveal"><BookingDetail /></div>
-          <ul className="bm-list reveal">
-            <li><strong>No double bookings</strong><span>A date that is booked or on hold can’t be given away twice, even by two staff at once.</span></li>
-            <li><strong>Holds that expire</strong><span>Hold a date for a few days. If the customer doesn’t confirm, it opens up again on its own.</span></li>
-            <li><strong>Customer history</strong><span>See past events for a family or company before you quote, with what they paid last time.</span></li>
-            <li><strong>Packages and menus</strong><span>Set per-plate prices, hall rent and add-ons once. Quotes add up by themselves.</span></li>
-            <li><strong>Reminders</strong><span>Balance reminders go out before the event so you are not chasing money on the day.</span></li>
-            <li><strong>Staff roles</strong><span>Managers take bookings. Only you see the full accounts.</span></li>
-          </ul>
+      <section id="bookings" className="wrap part bookings">
+        <div>
+          <header className="part-head">
+            <h2 className="display-sm">Every hall, every date, every family</h2>
+            <p className="lead">The front desk fills in one form. The calendar, the kitchen and the accounts know about it at once.</p>
+          </header>
+          <Claims of={bookings} />
         </div>
+        <div className="window"><Shot of={app.booking} alt="The form for a new booking: date, time and the halls with their prices. One hall is already taken." sizes="(max-width: 1023px) 92vw, 460px" /></div>
       </section>
 
-      {/* 4. accounting & finance */}
-      <section id="accounts" className="wrap section">
-        <header className="section-intro reveal">
-          <p className="eyebrow">Accounting and finance</p>
+      <section id="accounts" className="wrap part">
+        <header className="part-head">
           <h2 className="display-sm">Know where every rupee went</h2>
-          <p className="lead">Income comes in from bookings, expenses are filed against events, and the books stay in order without a separate ledger.</p>
+          <p className="lead">Payments, bills and events become entries in the books by themselves. Your accountant can check them, and you can read them.</p>
         </header>
-
-        <div className="stat-row reveal">
-          <div className="stat"><span>Income, November</span><strong className="mono">{npr(inc)}</strong><em>{pct(nov.income, oct.income)} vs October</em></div>
-          <div className="stat"><span>Expenses, November</span><strong className="mono">{npr(exp)}</strong><em>{pct(nov.expenses, oct.expenses)} vs October</em></div>
-          <div className="stat"><span>Net profit, November</span><strong className="mono">{npr(inc - exp)}</strong><em>{pct(nov.profit, oct.profit)} vs October</em></div>
-          <div className="stat"><span>Margin, November</span><strong className="mono">{Math.round(((inc - exp) / inc) * 100)}%</strong><em>{Math.round((oct.profit / oct.income) * 100)}% in October</em></div>
+        <div className="ledger">
+          <div className="window ledger-desk"><Shot of={app.accounts.desk} alt="The accounts: income and expenses by month, where the money is, and what is owed" sizes="(max-width: 1440px) 84vw, 1100px" /></div>
+          <div className="phone ledger-phone"><Shot of={app.accounts.phone} alt="The accounts on a phone: income and expenses by month" sizes="300px" /></div>
+          <div className="paper"><Image src={app.paper.profitLoss} alt="A printed profit and loss statement for one month" sizes="(max-width: 1023px) 300px, 340px" quality={90} /></div>
         </div>
-
-        <div className="acc-main">
-          <div className="reveal"><ProfitChart /></div>
-          <div className="reveal"><ExpenseBreakdown /></div>
-        </div>
-
-        <div className="acc-second">
-          <div className="reveal"><PnL /></div>
-          <div className="acc-dues">
-            <div className="reveal"><Receivables /></div>
-            <div className="reveal"><Payables /></div>
-            <ul className="acc-points reveal">
-              <li><Receipt size={16} strokeWidth={1.5} aria-hidden />Receipts and invoices with your venue’s name</li>
-              <li><FileBarChart size={16} strokeWidth={1.5} aria-hidden />Profit and loss, cash flow and per-event margin</li>
-              <li><Wallet size={16} strokeWidth={1.5} aria-hidden />Cash, bank and wallet accounts kept apart</li>
-            </ul>
-          </div>
-        </div>
+        <Claims of={accounts} />
       </section>
 
-      {/* 5. faq */}
-      <section id="faq" className="wrap section faq" aria-labelledby="faq-title">
-        <h2 id="faq-title" className="display-sm reveal">Questions owners ask</h2>
-        <div className="faq-list">
-          {faqs.map(([q, a]) => (
+      <section id="questions" className="wrap part questions" aria-labelledby="questions-title">
+        <h2 id="questions-title" className="display-sm">Questions owners ask</h2>
+        <div>
+          {questions.map(([q, a]) => (
             <details key={q}>
-              <summary>{q}</summary>
+              <summary>{q}<Plus size={20} strokeWidth={1.5} aria-hidden /></summary>
               <p>{a}</p>
             </details>
           ))}
         </div>
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify({
-            "@context": "https://schema.org",
-            "@type": "FAQPage",
-            mainEntity: faqs.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
-          }) }}
-        />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({
+          "@context": "https://schema.org",
+          "@type": "FAQPage",
+          mainEntity: questions.map(([name, text]) => ({ "@type": "Question", name, acceptedAnswer: { "@type": "Answer", text } })),
+        }) }} />
       </section>
 
-      {/* 6. cta */}
-      <section id="contact" className="wrap section">
-        <div className="cta-band reveal">
+      <section id="contact" className="wrap part">
+        <div className="last">
           <div>
             <h2 className="display-sm">Want to try it at your venue?</h2>
-            <p className="muted">We’ll set it up with your halls, prices and this month’s bookings</p>
+            <p>{site.appUrl ? "Open an account, add your halls and enter the next booking. It runs in the browser, on a phone and on a computer." : "Write to us, and we show it to you with your own halls and prices. It runs in the browser, on a phone and on a computer."}</p>
+            <div className="actions">
+              <a href={start.href} className="btn btn-dark">{start.label}</a>
+              {start !== demo && <a href={demo.href} className="btn btn-line">{demo.label}</a>}
+            </div>
           </div>
-          <a href={`mailto:${site.contactEmail}`} className="btn btn-primary">Request a demo</a>
+          <HallWeeks />
         </div>
       </section>
     </>

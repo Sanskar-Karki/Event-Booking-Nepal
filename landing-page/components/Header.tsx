@@ -1,38 +1,38 @@
 import Link from "next/link";
 import { ArrowLeftRight } from "lucide-react";
+import HeaderMenu from "./HeaderMenu";
 import ThemeToggle from "./ThemeToggle";
 
-type Item = { href: string; label: string };
+export type Item = { href: string; label: string };
 
-export default function Header({
-  home, brand, nav, cta, switchTo, extra, center,
-}: {
+export default function Header({ home, brand, links = [], cta, switchTo }: {
   home: string;
   brand?: string;
-  nav: Item[];
+  links?: Item[];
   cta?: Item;
+  /** The way to the other side of the site */
   switchTo: Item;
-  extra?: React.ReactNode;
-  /** Sits between the logo and the links, such as the guest search bar. */
-  center?: React.ReactNode;
 }) {
   return (
     <header className="header">
       <div className="wrap header-inner">
-        <Link href={home} className="logo" aria-label={`Sewa ${brand ?? ""} home`}>
+        <Link href={home} className="logo">
           <span className="logo-mark" aria-hidden />
-          Sewa{brand && <span className="logo-sub">{brand}</span>}
+          <span>Sewa{brand && <span className="logo-sub"> {brand}</span>}</span>
         </Link>
-        {center}
-        <nav aria-label="Main">
-          {extra}
-          {nav.map((n) => <Link key={n.href} href={n.href} className="nav-link">{n.label}</Link>)}
-          <Link href={switchTo.href} className="nav-switch with-icon">
-            <ArrowLeftRight size={14} strokeWidth={1.5} aria-hidden />{switchTo.label}
+        <div className="header-end">
+          {links.length > 0 && (
+            <nav aria-label="Main" className="header-links wide">
+              {links.map((l) => <Link key={l.href} href={l.href}>{l.label}</Link>)}
+            </nav>
+          )}
+          <Link href={switchTo.href} className={`header-switch${links.length ? " wide" : ""}`}>
+            <ArrowLeftRight size={16} strokeWidth={1.5} aria-hidden />{switchTo.label}
           </Link>
           <ThemeToggle />
-          {cta && <Link href={cta.href} className="nav-cta">{cta.label}</Link>}
-        </nav>
+          {cta && <Link href={cta.href} className="btn btn-primary btn-sm">{cta.label}</Link>}
+          {links.length > 0 && <HeaderMenu links={[...links, switchTo]} />}
+        </div>
       </div>
     </header>
   );

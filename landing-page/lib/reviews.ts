@@ -1,15 +1,18 @@
-// Sample reviews for the demo. Replace with real reviews from your database.
-export type Review = { name: string; event: string; date: string; rating: number; text: string };
+// SAMPLE REVIEWS, to go with the sample venues. Replace them with what guests of a venue really wrote.
+import type { EventKind, Venue } from "./venues";
 
-const pool: Review[] = [
-  { name: "Anisha Shrestha", event: "Wedding", date: "Nov 2026", rating: 5, text: "The team handled everything from the stage to the last plate. Our guests still talk about the food." },
-  { name: "Rohan Thapa", event: "Birthday", date: "Oct 2026", rating: 5, text: "Booked two weeks ahead and they still fit us in. Setup was ready an hour before guests arrived." },
-  { name: "Sujata Gurung", event: "Reception", date: "Sep 2026", rating: 4, text: "Lovely space and helpful staff. Parking filled up quickly, so arrange a shuttle for big groups." },
-  { name: "Bikash Maharjan", event: "Corporate", date: "Aug 2026", rating: 5, text: "Sound, projector and Wi-Fi all worked first time, which is rare. Clear invoice at the end too." },
-  { name: "Priya Adhikari", event: "Engagement", date: "Jul 2026", rating: 4, text: "Decoration was beautiful. Dinner service was a little slow at the start but picked up." },
+export type Review = { name: string; event: EventKind; when: string; stars: number; text: string };
+
+const REVIEWS: Review[] = [
+  { name: "Anisha Shrestha", event: "Wedding", when: "Mangsir 2083", stars: 5, text: "The team handled everything from the stage to the last plate. Our guests still talk about the food." },
+  { name: "Sujata Gurung", event: "Reception", when: "Mangsir 2083", stars: 4, text: "Lovely place and helpful staff. Parking filled up quickly, so arrange a shuttle for a big group." },
+  { name: "Rohan Thapa", event: "Birthday", when: "Kartik 2083", stars: 5, text: "We called two weeks ahead and they still fitted us in. Everything was ready an hour before the guests came." },
+  { name: "Nirmala Joshi", event: "Pasni", when: "Kartik 2083", stars: 5, text: "Calm and just the right size for two families. The puja things were laid out when we arrived." },
+  { name: "Priya Adhikari", event: "Engagement", when: "Ashwin 2083", stars: 4, text: "The decoration was beautiful. Dinner was a little slow at the start but picked up." },
+  { name: "Bikash Maharjan", event: "Corporate", when: "Bhadra 2083", stars: 5, text: "Sound, projector and Wi-Fi all worked the first time, which is rare." },
+  { name: "Suresh Dhakal", event: "Bratabandha", when: "Falgun 2082", stars: 5, text: "Room for the ritual in the courtyard, and a hot meal for everybody right after it." },
+  { name: "Kabita Rai", event: "Picnic", when: "Falgun 2082", stars: 4, text: "Good lawn, good fire and space for the children to run. Bring warm clothes for the evening." },
 ];
 
-export function reviewsFor(slug: string, count = 3): Review[] {
-  const seed = [...slug].reduce((a, c) => a + c.charCodeAt(0), 0);
-  return Array.from({ length: count }, (_, k) => pool[(seed + k * 2) % pool.length]);
-}
+/** Reviews of the kinds of events this venue is for */
+export const reviewsFor = (venue: Venue) => REVIEWS.filter((r) => venue.eventTypes.includes(r.event)).slice(0, 4);

@@ -1,28 +1,18 @@
-// Availability for the guest side.
-// SAMPLE DATA: whether a slot is free comes from a fixed hash of venue, date and slot, so it is
-// stable across visits. Replace isFree() with a lookup of real bookings from the owner app before launch.
+// When a venue is free, for the guest side.
+// SAMPLE DATA: isFree() works from a fixed sum of venue, date and time, so the answer is the same on every visit.
+// Before launch, replace it with the real bookings from the venue app.
+import { addDays, daysBetween, todayISO, weekday } from "./dates";
 
+/** A hall is given twice a day, as in the venue app */
 export const SLOTS = [
-  { value: "morning", label: "Morning", hint: "8 am – 12 pm" },
-  { value: "afternoon", label: "Afternoon", hint: "12 – 4 pm" },
-  { value: "evening", label: "Evening", hint: "5 – 10 pm" },
+  { value: "morning", label: "Morning" },
+  { value: "evening", label: "Evening" },
 ] as const;
 export type Slot = (typeof SLOTS)[number]["value"];
 export const isSlot = (s: string | null | undefined): s is Slot => SLOTS.some((x) => x.value === s);
-export const slotLabel = (s: Slot) => SLOTS.find((x) => x.value === s)!.label;
 
-const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-export const toISO = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-export const fromISO = (s: string) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
-export const isISODate = (s: string | null | undefined): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(fromISO(s).getTime());
-export const todayISO = () => toISO(new Date());
-export const addDays = (iso: string, n: number) => { const d = fromISO(iso); d.setDate(d.getDate() + n); return toISO(d); };
-/** "Sat 19 Dec" */
-export const fmtDate = (iso: string) => { const d = fromISO(iso); return `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}`; };
+/** How far ahead guests can look */
+export const DAYS_AHEAD = 365;
 
 const pct = (s: string) => {
   let h = 2166136261;
@@ -30,27 +20,26 @@ const pct = (s: string) => {
   return (h >>> 0) % 100;
 };
 
-/** Is this venue free on this date and slot? Dates in the past are never free. */
+/** Is this venue free on this date at this time? A day that has passed is never free. */
 export function isFree(slug: string, date: string, slot: Slot): boolean {
-  const days = Math.round((fromISO(date).getTime() - fromISO(todayISO()).getTime()) / 864e5);
+  const days = daysBetween(todayISO(), date);
   if (days < 0) return false;
-  // Near dates and Saturday evenings fill up first.
-  let busy = days < 7 ? 70 : days < 30 ? 45 : 25;
-  const wd = fromISO(date).getDay();
-  if (wd === 6) busy += 20;
-  if (wd === 5) busy += 10;
-  if (slot === "evening") busy += 10;
-  if (slot === "morning") busy -= 10;
+  // The next days, Saturdays and evenings fill up first
+  let busy = days < 7 ? 65 : days < 30 ? 45 : 25;
+  if (weekday(date) === 6) busy += 20;
+  if (weekday(date) === 5) busy += 10;
+  busy += slot === "evening" ? 10 : -10;
   return pct(`${slug}|${date}|${slot}`) >= busy;
 }
 
-/** Free in this slot, or in any slot when none is given. */
-export const isFreeOn = (slug: string, date: string, slot?: Slot | null) =>
-  slot ? isFree(slug, date, slot) : SLOTS.some((s) => isFree(slug, date, s.value));
+/** Free at this time, or at any time when none is given */
+export const isFreeOn = (slug: string, date: string, slot?: Slot | null) => (slot ? isFree(slug, date, slot) : SLOTS.some((s) => isFree(slug, date, s.value)));
 
-/** The next date with a free evening, the slot most parties want. */
-export function nextOpen(slug: string): string {
-  let d = todayISO();
-  for (let i = 0; i < 365; i++, d = addDays(d, 1)) if (isFree(slug, d, "evening")) return d;
-  return d;
+/** The next date that is free at this time, from tomorrow on: today is too late to plan a party for */
+export function nextFree(slug: string, slot: Slot): string | null {
+  for (let i = 1; i < DAYS_AHEAD; i++) {
+    const day = addDays(todayISO(), i);
+    if (isFree(slug, day, slot)) return day;
+  }
+  return null;
 }

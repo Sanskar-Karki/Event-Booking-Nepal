@@ -1,0 +1,64 @@
+/* The start page: a week fills up, the name comes in, then two doors. */
+
+.intro { --speed: 1; position: relative; display: grid; align-items: center; min-height: 100svh; padding: 72px var(--gutter) 40px; overflow: hidden; }
+.intro[data-pace="fast"] { --speed: 0.25; }
+.intro-top { position: absolute; top: 16px; left: var(--gutter); right: var(--gutter); display: flex; justify-content: flex-end; gap: 12px; min-height: 44px; align-items: center; }
+.intro-stage { width: 100%; max-width: 1200px; margin-inline: auto; display: flex; flex-direction: column; align-items: center; text-align: center; }
+
+.intro-week { display: flex; gap: 8px; margin-bottom: clamp(16px, 3.5vh, 36px); perspective: 600px; }
+.intro-week > span { display: flex; gap: 3px; }
+.intro-week i { width: 16px; height: 32px; border-radius: 5px; background: var(--line-2); transform-origin: 50% 0; animation: tile 500ms var(--ease) backwards; animation-delay: calc((150ms + var(--i) * 45ms) * var(--speed)); }
+.intro-week i[data-taken] { background: var(--accent); animation-name: tile, fill; animation-duration: 500ms, 300ms; animation-delay: calc((150ms + var(--i) * 45ms) * var(--speed)), calc((950ms + var(--i) * 40ms) * var(--speed)); }
+@keyframes tile { from { opacity: 0; transform: rotateX(-90deg); } }
+@keyframes fill { from { background: var(--line-2); } }
+
+.intro-title { font-family: var(--serif); font-weight: 400; font-size: clamp(60px, min(10vw, 12vh), 120px); line-height: 0.95; letter-spacing: -0.03em; animation: come 800ms var(--ease) backwards; animation-delay: calc(1100ms * var(--speed)); }
+.intro-tag { margin-top: 12px; max-width: 34rem; font-size: clamp(16px, 1.5vw, 19px); color: var(--text-2); text-wrap: balance; animation: come 800ms var(--ease) backwards; animation-delay: calc(1300ms * var(--speed)); }
+.intro-ask { margin: clamp(24px, 4.5vh, 48px) 0 16px; font-size: 16px; animation: come 600ms var(--ease) backwards; animation-delay: calc(1650ms * var(--speed)); }
+
+.doors { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; width: 100%; }
+.door { --ink: var(--surface); position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line-2); border-radius: 20px; background: var(--surface); text-align: left; transition: transform 250ms var(--ease), box-shadow 250ms var(--ease), opacity 300ms var(--ease); animation: door 800ms var(--ease) backwards; animation-delay: calc(1800ms * var(--speed)); }
+.door-owner { --ink: #FFFFFF; border-color: transparent; background: #FFD369; color: #393E46; animation-delay: calc(1900ms * var(--speed)); }
+.door:focus-visible { outline: none; border-radius: 20px; box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--text); }
+.door-photo, .door-weeks { position: relative; height: clamp(120px, 24vh, 260px); overflow: hidden; }
+.door-photo img { object-fit: cover; object-position: 50% 40%; transition: transform 600ms var(--ease); }
+.door[data-active] .door-photo img { transform: scale(1.03); }
+.door-weeks { padding: 24px 28px 0; }
+.door-body { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 20px 28px 28px; }
+.door-title { font-family: var(--serif); font-size: clamp(32px, 3.2vw, 44px); line-height: 1.08; letter-spacing: -0.015em; }
+.door-text { max-width: 36ch; margin-bottom: 16px; color: var(--text-2); text-wrap: pretty; }
+.door-owner .door-text { color: inherit; }
+.door-go { display: inline-flex; align-items: center; gap: 8px; height: 40px; margin-top: auto; padding: 0 16px; border-radius: 10px; background: var(--text); color: var(--ink); font-size: 14px; font-weight: 500; }
+.door-owner .door-go { background: #393E46; }
+.door-go svg { transition: transform 200ms var(--ease); }
+.door[data-active] .door-go svg { transform: translateX(3px); }
+.door-key { position: absolute; right: 28px; bottom: 28px; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid currentColor; border-bottom-width: 2px; border-radius: 6px; font-family: var(--mono); font-size: 13px; opacity: 0.7; }
+/* the key and the mark of the door that Enter opens are for people with a keyboard */
+@media (hover: none) { .door-key { display: none; } }
+@media (hover: hover) { .door[data-active]:not(:focus-visible) { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent-deep), var(--shadow); } }
+
+@keyframes come { from { opacity: 0; transform: translateY(12px); } }
+@keyframes door { from { opacity: 0; transform: translateY(32px); } }
+.intro[data-pace="done"] :is(.intro-week i, .intro-title, .intro-tag, .intro-ask, .door) { animation: none; }
+
+.intro[data-leaving] .door:not([data-active]) { opacity: 0; }
+.intro-wipe { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--wipe, var(--bg)); color: var(--ink, var(--text)); visibility: hidden; transition: clip-path 700ms cubic-bezier(0.7, 0, 0.2, 1); }
+.intro-wipe[data-on] { visibility: visible; }
+.intro-wipe span { font-family: var(--serif); font-size: clamp(28px, 4vw, 48px); animation: come 500ms var(--ease) 300ms both; }
+
+@media (max-width: 760px) {
+  /* the week shares its line with the theme button, so that both doors fit on the first screen */
+  .intro { padding: 16px var(--gutter) 20px; }
+  .intro-skip { display: none; }
+  .intro-week { align-items: center; gap: 6px; height: 44px; margin-bottom: 8px; }
+  .intro-week i { width: clamp(9px, 2.8vw, 12px); height: 24px; border-radius: 4px; }
+  .intro-title { font-size: 56px; }
+  .intro-tag { margin-top: 8px; }
+  .intro-ask { margin: 20px 0 12px; }
+  .doors { grid-template-columns: 1fr; gap: 12px; }
+  .door-photo { height: 104px; }
+  .door-weeks { height: 80px; padding: 16px 20px 0; gap: 6px; }
+  .door-body { padding: 12px 20px 16px; }
+  .door-title { font-size: 30px; }
+  .door-text { margin-bottom: 12px; }
+}

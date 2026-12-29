@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 
 type Theme = "light" | "dark";
@@ -10,33 +10,35 @@ function systemTheme(): Theme {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
-export default function ThemeToggle({ className = "" }: { className?: string }) {
-  const [theme, setTheme] = useState<Theme | null>(null);
+const now = () => document.documentElement.dataset.theme as Theme | undefined;
+const watch = (changed: () => void) => {
+  const seen = new MutationObserver(changed);
+  seen.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+  return () => seen.disconnect();
+};
+
+/** words: as a line of the menu, with what it does written out */
+export default function ThemeToggle({ words = false }: { words?: boolean }) {
+  const theme = useSyncExternalStore(watch, now, () => undefined);
 
   useEffect(() => {
-    setTheme((document.documentElement.dataset.theme as Theme) || systemTheme());
     // Follow the device setting until the person picks a theme themselves.
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => {
-      if (localStorage.getItem(KEY)) return;
-      const t = systemTheme();
-      document.documentElement.dataset.theme = t;
-      setTheme(t);
-    };
+    const onChange = () => { if (!localStorage.getItem(KEY)) document.documentElement.dataset.theme = systemTheme(); };
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
   const toggle = () => {
-    const next: Theme = theme === "dark" ? "light" : "dark";
+    const next: Theme = now() === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     localStorage.setItem(KEY, next);
-    setTheme(next);
   };
 
   const label = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
   return (
-    <button type="button" className={`theme-toggle ${className}`} onClick={toggle} aria-label={label} title={label}>
+    <button type="button" className={words ? "menu-theme" : "theme-toggle"} onClick={toggle} {...(!words && { "aria-label": label, title: label })}>
+      {words && label}
       {/* Both icons render on the server; CSS shows the right one, so there is no flash before hydration */}
       <Sun size={16} strokeWidth={1.5} aria-hidden className="icon-sun" />
       <Moon size={16} strokeWidth={1.5} aria-hidden className="icon-moon" />

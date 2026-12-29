@@ -1,34 +1,49 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Banknote, CalendarDays, ChevronLeft, ChevronRight, Landmark, Lock, Plus, Smartphone } from "lucide-react";
+import { Banknote, CalendarDays, ChevronLeft, ChevronRight, Eye, EyeOff, Landmark, Lock, Plus, Smartphone } from "lucide-react";
 import { useGet } from "@/lib/api";
-import type { Account, EventPage, EventRow, Period, Supplier } from "@/lib/types";
-import { addDays, BS_MONTHS, bsMonthDays, bsToISO, formatAD, formatBS, fromISO, nextBSMonth, toBS } from "@/shared/dates";
-import { amt, inWords, parseMoney, rs } from "@/shared/money";
-import type { AccountProfile } from "@/shared/types";
+import { formatAD, formatBS, rs } from "@/lib/format";
+import { fullDays } from "@/lib/register";
+import type { Account, CalendarData, EventPage, EventRow, Period, Supplier } from "@/lib/types";
+import { addDays, adSpan, BS_MONTHS, bsMonthDays, bsToISO, fromISO, LAST_DAY, nextBSMonth, prevBSMonth, toBS, todayNepal } from "@/shared/dates";
+import { latinDigits } from "@/shared/digits";
+import { amt, inWords, parseMoney } from "@/shared/money";
+import { PROFILE_LABEL, type AccountProfile } from "@/shared/types";
 import { Button, IconButton } from "@/ui/button";
 import { Combobox } from "@/ui/combobox";
+import { useEarly } from "@/ui/early";
 import { Popover } from "@/ui/overlay";
 import { Day } from "./kit";
-import { useAccounts, useMoneyAccounts, useSession, useVenue } from "./session";
+import { useAccounts, useMe, useMoneyAccounts, useSession, useVenue } from "./session";
 
-/** Label above, problem below. Labels stay readable while typing, unlike floating ones. */
-export function Field({ label, hint, error, optional, children, htmlFor, className }: { label: string; hint?: React.ReactNode; error?: string; optional?: boolean; children: React.ReactNode; htmlFor?: string; className?: string }) {
+/**
+ * Label above, problem below. Labels stay readable while typing, unlike floating ones.
+ * `hint` is a few words beside the label, such as an amount. `help` is a sentence, and goes under the box.
+ * `quiet`: the page already says what the box is for, so its label is only read out.
+ */
+export function Field({ label, hint, help, error, optional, children, htmlFor, className, quiet }: { label: string; hint?: React.ReactNode; help?: React.ReactNode; error?: string; optional?: boolean; children: React.ReactNode; htmlFor?: string; className?: string; quiet?: boolean }) {
+  // without one box to point at (a row of choices), the words are a heading, not a <label>
+  const Name = htmlFor ? "label" : "span";
   return (
     <div className={`field ${className ?? ""}`}>
       {(label || hint) && (
-        <div className="field-head">
-          <label htmlFor={htmlFor} className="field-label">
+        <div className={quiet ? "sr-only" : "field-head"}>
+          <Name htmlFor={htmlFor} id={htmlFor ? `${htmlFor}-label` : undefined} className="field-label">
             {label}
             {optional && <span className="field-optional"> optional</span>}
-          </label>
+          </Name>
           {hint && <span className="field-hint">{hint}</span>}
         </div>
       )}
       {children}
+      {help && !error && (
+        <div id={htmlFor ? `${htmlFor}-help` : undefined} className="field-help">
+          {help}
+        </div>
+      )}
       {error && (
-        <div role="alert" className="field-error">
+        <div id={htmlFor ? `${htmlFor}-help` : undefined} role="alert" className="field-error">
           {error}
         </div>
       )}
@@ -36,14 +51,45 @@ export function Field({ label, hint, error, optional, children, htmlFor, classNa
   );
 }
 
-export function TextInput({ label, value, onChange, placeholder, error, optional, hint, autoFocus, multiline, type, autoComplete, className }: { autoComplete?: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; error?: string; optional?: boolean; hint?: React.ReactNode; autoFocus?: boolean; multiline?: boolean; type?: string; className?: string }) {
-  const id = useId();
-  const common = { id, className: "input", value, placeholder, autoFocus, "data-autofocus": autoFocus || undefined, autoComplete, "aria-invalid": !!error || undefined };
+/** One line of text, or a few with `multiline`. A password gets an eye to read it back: most are typed on a phone, or for somebody else. */
+export function TextInput({ id: given, label, value, onChange, placeholder, error, optional, hint, help, autoFocus, multiline, type = "text", inputMode, autoComplete, className }: { id?: string; autoComplete?: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; error?: string; optional?: boolean; hint?: React.ReactNode; help?: React.ReactNode; autoFocus?: boolean; multiline?: boolean; type?: string; inputMode?: "numeric" | "decimal"; className?: string }) {
+  const own = useId();
+  const id = given ?? own;
+  const [seen, setSeen] = useState(false);
+  const box = useEarly<HTMLInputElement & HTMLTextAreaElement>(value, onChange);
+  const secret = type === "password";
+  const common = { ref: box, id, className: "input", value, placeholder, autoFocus, inputMode, "data-autofocus": autoFocus || undefined, autoComplete, "aria-invalid": !!error || undefined, "aria-describedby": help || error ? `${id}-help` : undefined };
   return (
-    <Field label={label} htmlFor={id} error={error} optional={optional} hint={hint} className={className}>
-      {multiline ? <textarea {...common} rows={2} onChange={(e) => onChange(e.target.value)} /> : <input {...common} type={type ?? "text"} onChange={(e) => onChange(e.target.value)} />}
+    <Field label={label} htmlFor={id} error={error} optional={optional} hint={hint} help={help} className={className}>
+      {multiline ? (
+        <textarea {...common} rows={2} onChange={(e) => onChange(e.target.value)} />
+      ) : secret ? (
+        <div className="input-secret">
+          <input {...common} type={seen ? "text" : "password"} autoCapitalize="none" autoCorrect="off" onChange={(e) => onChange(e.target.value)} />
+          <IconButton small label={seen ? "Hide password" : "Show password"} onClick={() => setSeen(!seen)}>
+            {seen ? <EyeOff size={17} /> : <Eye size={17} />}
+          </IconButton>
+        </div>
+      ) : (
+        <input {...common} type={type} onChange={(e) => onChange(e.target.value)} />
+      )}
     </Field>
   );
+}
+
+/**
+ * After a refused save the cursor goes to the first box with a problem, with the reason under it in view.
+ * Takes the server's `error`, and a number that goes up each time Save is pressed with something still missing.
+ */
+export function useRefused(error: unknown, asked = 0) {
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!error && !asked) return;
+    const box = form.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    box?.focus({ preventScroll: true });
+    box?.closest(".field")?.scrollIntoView({ block: "nearest" });
+  }, [error, asked]);
+  return form;
 }
 
 /** Small press-to-fill buttons under a field */
@@ -56,6 +102,35 @@ export function Quick({ options }: { options: { label: string; run: () => void; 
         </button>
       ))}
     </div>
+  );
+}
+
+/** Arrow keys inside a group of radio buttons, as the browser does for its own */
+export function moveRadio(e: React.KeyboardEvent<HTMLElement>) {
+  const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+  if (!step) return;
+  const all = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=radio]:not(:disabled)")];
+  const at = all.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  e.preventDefault();
+  const next = all[(at + step + all.length) % all.length];
+  next.focus();
+  next.click();
+}
+
+/** One answer out of a few. `chips` wraps onto more lines; otherwise the answers share one bar. */
+export function Choice<T extends string | number>({ label, value, onChange, options, chips, error, hint, help, quiet }: { label: string; value: T; onChange: (v: T) => void; options: { value: T; label: React.ReactNode }[]; chips?: boolean; error?: string; hint?: React.ReactNode; help?: React.ReactNode; quiet?: boolean }) {
+  const known = options.some((o) => o.value === value);
+  return (
+    <Field label={label} error={error} hint={hint} help={help} quiet={quiet}>
+      <div role="radiogroup" aria-label={label} className={chips ? "quick is-choice" : "segmented"} onKeyDown={moveRadio}>
+        {options.map((o, i) => (
+          <button key={o.value} type="button" role="radio" aria-checked={o.value === value} tabIndex={o.value === value || (!known && i === 0) ? 0 : -1} className={chips ? "quick-btn" : undefined} onClick={() => onChange(o.value)}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </Field>
   );
 }
 
@@ -72,7 +147,7 @@ const show = (v: number | null) => (v === null ? "" : amt(v));
  * Groups digits the Nepali way while typing (1,20,000), reads the amount back in words so a missing zero is
  * obvious, and works out small sums: 450*12 or 1200+350.
  */
-export function AmountInput({ value, onChange, big, autoFocus, error, id, ariaLabel, placeholder = "0", words = true }: { value: number | null; onChange: (v: number | null) => void; big?: boolean; autoFocus?: boolean; error?: boolean; id?: string; ariaLabel?: string; placeholder?: string; words?: boolean }) {
+export function AmountInput({ value, onChange, big, autoFocus, error, id, ariaLabel, placeholder = "0", words = true, unit }: { value: number | null; onChange: (v: number | null) => void; big?: boolean; autoFocus?: boolean; error?: boolean; id?: string; ariaLabel?: string; placeholder?: string; words?: boolean; /** "a plate" */ unit?: string }) {
   const [text, setText] = useState(show(value));
   const [seen, setSeen] = useState(value);
   const ref = useRef<HTMLInputElement>(null);
@@ -92,7 +167,7 @@ export function AmountInput({ value, onChange, big, autoFocus, error, id, ariaLa
   }, [text]);
   const sum = /\d[+\-*/]/.test(text);
   const set = (raw: string, at: number | null) => {
-    const clean = raw.replace(/[०-९]/g, (d) => String("०१२३४५६७८९".indexOf(d))).replace(/[^\d.+\-*/, ]/g, "").replace(/\s/g, "");
+    const clean = latinDigits(raw).replace(/[^\d.+\-*/, ]/g, "").replace(/\s/g, "");
     const plain = clean.replace(/,/g, "");
     const simple = /^\d*\.?\d*$/.test(plain);
     if (at !== null) caret.current = raw.slice(0, at).replace(/[,\s]/g, "").length;
@@ -127,10 +202,11 @@ export function AmountInput({ value, onChange, big, autoFocus, error, id, ariaLa
           }}
         />
         <span className={`affix${big ? " affix-big" : ""}`}>Rs</span>
+        {unit && <span className="affix-end">{unit}</span>}
       </div>
-      {words && (
-        <div aria-live="polite" className="field-words num">
-          {sum && value !== null ? `= ${rs(value)}` : value && value >= 100_000 ? inWords(value) : ""}
+      {words && (big || sum || !!value) && (
+        <div aria-live="polite" className={`field-words num${text ? "" : " is-tip"}`}>
+          {!text ? "Sums work too, like 450*12" : sum && value !== null ? `= ${rs(value)}` : value && value >= 100_000 ? inWords(value) : ""}
         </div>
       )}
     </div>
@@ -139,34 +215,45 @@ export function AmountInput({ value, onChange, big, autoFocus, error, id, ariaLa
 
 // ---------- date ----------
 
-export function DateInput({ label, value, onChange, min, max, quick = "past", error, className, hint }: { label: string; value: string; onChange: (iso: string) => void; min?: string; max?: string | null; quick?: "past" | "none"; error?: string; className?: string; hint?: React.ReactNode }) {
-  const { today, can } = useSession();
+/** For a booking: the calendar then shows wedding dates, and days with no hall left for this time */
+export interface ForBooking {
+  shift: string;
+  /** The booking being changed, which is not in its own way */
+  except?: number;
+}
+
+export function DateInput({ label, value, onChange, min, max, quick = "past", error, className, hint, help, booking, quiet }: { label: string; value: string; onChange: (iso: string) => void; min?: string; max?: string | null; quick?: "past" | "none"; error?: string; className?: string; hint?: React.ReactNode; help?: React.ReactNode; booking?: ForBooking; quiet?: boolean }) {
+  const me = useMe();
+  const today = me?.today ?? todayNepal();
   const { venue } = useVenue();
   const [el, setEl] = useState<HTMLElement | null>(null);
   const id = useId();
-  const top = max === undefined ? today : max;
+  const top = max === undefined ? today : (max ?? LAST_DAY);
   const low = min ?? venue?.books_open_date;
   return (
-    <Field label={label} htmlFor={id} error={error} hint={hint} className={className}>
+    <Field label={label} htmlFor={id} error={error} hint={hint} help={help} className={className} quiet={quiet}>
       <button
         type="button"
         id={id}
         className="input input-button"
         aria-haspopup="dialog"
+        aria-expanded={!!el}
         data-invalid={!!error || undefined}
-        aria-label={label ? undefined : `Date, ${value ? formatBS(value) : "not chosen"}`}
+        // the label and the chosen date are read together
+        aria-labelledby={`${id}-label ${id}`}
         onClick={(e) => setEl(el ? null : e.currentTarget)}
       >
-        <CalendarDays size={16} className="faint" />
+        <CalendarDays size={16} className="faint" aria-hidden />
         <span className="grow">{value ? formatBS(value) : "Choose a date"}</span>
-        {value && <span className="text-xs muted nowrap">{value === today ? "Today" : value === addDays(today, -1) ? "Yesterday" : formatAD(value)}</span>}
+        {value && <span className="text-xs muted nowrap">{value === today ? "Today" : value === addDays(today, -1) ? "Yesterday" : value === addDays(today, 1) ? "Tomorrow" : formatAD(value)}</span>}
       </button>
       <Popover anchor={el} open={!!el} onClose={() => setEl(null)}>
         <Calendar
-          value={value || today}
+          value={value}
           min={low}
-          max={top ?? undefined}
-          showLocks={can("reports.view") && quick === "past"}
+          max={top}
+          showLocks={quick === "past" && !!me?.can.includes("events.view")}
+          booking={booking}
           today={today}
           onPick={(d) => {
             onChange(d);
@@ -180,8 +267,8 @@ export function DateInput({ label, value, onChange, min, max, quick = "past", er
   );
 }
 
-function Calendar({ value, min, max, onPick, today, shortcuts, showLocks }: { value: string; min?: string; max?: string; onPick: (iso: string) => void; today: string; shortcuts: boolean; showLocks: boolean }) {
-  const start = toBS(value);
+function Calendar({ value, min, max, onPick, today, shortcuts, showLocks, booking }: { value: string; min?: string; max?: string; onPick: (iso: string) => void; today: string; shortcuts: boolean; showLocks: boolean; booking?: ForBooking }) {
+  const start = toBS(value || (min && min > today ? min : today));
   const [[y, m], setMonth] = useState<[number, number]>([start.year, start.month]);
   const periods = useGet<Period[]>(showLocks ? "/periods" : null, { staleTime: 60_000 }).data;
   const first = bsToISO(y, m, 1);
@@ -189,11 +276,13 @@ function Calendar({ value, min, max, onPick, today, shortcuts, showLocks }: { va
   const days = bsMonthDays(y, m);
   const last = addDays(first, days - 1);
   const locked = periods?.find((p) => p.key === `${y}-${String(m).padStart(2, "0")}`)?.status === "closed";
+  const register = useGet<CalendarData>(booking ? `/calendar?from=${first}&to=${last}` : null).data;
+  const wedding = new Set(register?.days.filter((d) => d.wedding).map((d) => d.day));
+  const full = register && booking ? fullDays(register, Array.from({ length: days }, (_, i) => addDays(first, i)), booking.shift, booking.except) : new Set<string>();
   const grid = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    grid.current?.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus({ preventScroll: true });
+    grid.current?.querySelector<HTMLButtonElement>("[aria-pressed=true], .is-today")?.focus({ preventScroll: true });
   }, []);
-  const prev = (): [number, number] => (m === 1 ? [y - 1, 12] : [y, m - 1]);
   return (
     <div className="cal" role="dialog" aria-label="Choose a date">
       <div className="cal-head">
@@ -202,10 +291,10 @@ function Calendar({ value, min, max, onPick, today, shortcuts, showLocks }: { va
             {BS_MONTHS[m - 1]} {y}
           </div>
           <div className="caption">
-            {fromISO(first).toLocaleDateString("en-GB", { month: "short" })} – {fromISO(last).toLocaleDateString("en-GB", { month: "short", year: "numeric" })}
+            {adSpan(first, last)}
           </div>
         </div>
-        <IconButton small label="Previous month" disabled={!!min && first <= min} onClick={() => setMonth(prev())}>
+        <IconButton small label="Previous month" disabled={!!min && first <= min} onClick={() => setMonth(prevBSMonth(y, m))}>
           <ChevronLeft size={18} />
         </IconButton>
         <IconButton small label="Next month" disabled={!!max && last >= max} onClick={() => setMonth(nextBSMonth(y, m))}>
@@ -231,15 +320,22 @@ function Calendar({ value, min, max, onPick, today, shortcuts, showLocks }: { va
           const off = (!!min && iso < min) || (!!max && iso > max) || locked;
           const on = iso === value;
           return (
-            <button key={iso} type="button" aria-pressed={on} disabled={off} onClick={() => onPick(iso)} aria-label={`${formatBS(iso)}, ${formatAD(iso)}`} className={`cal-day${iso === today && !on ? " is-today" : ""}`}>
-              <span className="num">{i + 1}</span>
-              <span className="ad num">{fromISO(iso).getDate()}</span>
+            <button key={iso} type="button" aria-pressed={on} disabled={off} onClick={() => onPick(iso)} className={`cal-day${iso === today && !on ? " is-today" : ""}${wedding.has(iso) ? " is-wedding" : ""}${full.has(iso) ? " is-full" : ""}`}>
+              <span className="sr-only">{formatBS(iso)}, {formatAD(iso)}{wedding.has(iso) && ", wedding date"}{full.has(iso) && ", no hall free"}</span>
+              <span className="num" aria-hidden>{i + 1}</span>
+              <span className="ad num" aria-hidden>{fromISO(iso).getDate()}</span>
             </button>
           );
         })}
       </div>
+      {(wedding.size > 0 || full.size > 0) && (
+        <div className="cal-key">
+          {wedding.size > 0 && <span><i /> Wedding date</span>}
+          {full.size > 0 && <span><s>15</s> No hall free</span>}
+        </div>
+      )}
       {shortcuts && (
-        <div className="flex gap-6 mt-8">
+        <div className="flex gap-8 mt-8">
           <Button size="sm" block onClick={() => onPick(today)}>
             Today
           </Button>
@@ -263,18 +359,18 @@ export function MoneyPicker({ label, value, onChange, error, exclude, only, need
   const short = !!needs && chosen && chosen.balance !== undefined && chosen.profile === "Cash" && chosen.balance < needs;
   return (
     <Field label={label} error={error}>
-      <div role="radiogroup" aria-label={label} className="money-grid">
-        {accounts.map((a) => {
+      <div role="radiogroup" aria-label={label} className="money-grid" onKeyDown={moveRadio}>
+        {accounts.map((a, i) => {
           const Icon = moneyIcon(a);
           return (
-            <button key={a.id} type="button" role="radio" aria-checked={a.id === value} className="money-opt" onClick={() => onChange(a.id)}>
+            <button key={a.id} type="button" role="radio" aria-checked={a.id === value} tabIndex={a.id === value || (!chosen && i === 0) ? 0 : -1} className="money-opt" onClick={() => onChange(a.id)}>
               <Icon size={17} strokeWidth={1.75} />
               <span className="grow">
-                <span className="money-name truncate" style={{ display: "block" }}>
+                <span className="money-name truncate" title={a.name}>
                   {a.name}
                 </span>
                 {a.balance !== undefined && (
-                  <span className="money-bal num truncate" style={{ display: "block" }}>
+                  <span className="money-bal num truncate">
                     {rs(a.balance)}
                   </span>
                 )}
@@ -316,7 +412,6 @@ export function useDefaultMoney(kind: "in" | "out"): [number | null, (id: number
 // ---------- pickers ----------
 
 const PROFILE_ORDER: AccountProfile[] = ["Credit Purchase Expense", "Operating Expense", "Other Expense", "Inventory / Purchases", "Other Asset", "Cash", "Bank / Wallet", "Customer Receivable", "Tax Receivable", "Customer Advance", "Supplier Payable", "Tax Payable", "Other Liability", "Owner's Equity", "Event Income", "Other Income"];
-const PROFILE_PLAIN: Partial<Record<AccountProfile, string>> = { "Credit Purchase Expense": "Food, drinks & fuel", "Operating Expense": "Running costs", "Other Expense": "Other expenses", "Inventory / Purchases": "Stock", "Other Asset": "Things that last for years" };
 
 export function AccountPicker({ label, value, onChange, profiles, error, ariaLabel, placeholder = "Choose" }: { label?: string; value: number | null; onChange: (id: number | null) => void; profiles?: AccountProfile[]; error?: string; ariaLabel?: string; placeholder?: string }) {
   const id = useId();
@@ -330,14 +425,14 @@ export function AccountPicker({ label, value, onChange, profiles, error, ariaLab
       onChange={(a) => onChange(a?.id ?? null)}
       getLabel={(a) => a.name}
       getKey={(a) => a.id}
-      groupBy={(a) => PROFILE_PLAIN[a.profile] ?? a.profile}
+      groupBy={(a) => PROFILE_LABEL[a.profile]}
       filter={(o, q) => (q ? o.filter((a) => `${a.code} ${a.name} ${a.description}`.toLowerCase().includes(q.toLowerCase())) : o)}
       renderOption={(a) => (
         <span className="grow">
-          <span className="text-sm" style={{ display: "block" }}>
+          <span className="text-sm block">
             {a.name}
           </span>
-          <span className="caption truncate" style={{ display: "block" }}>
+          <span className="caption block">
             {a.description}
           </span>
         </span>
@@ -395,6 +490,7 @@ export function SupplierPicker({ value, onChange, error, allowNew, dueFirst }: {
         }
         placeholder={allowNew ? "Search or type a new name" : "Search"}
         invalid={!!error}
+        autoFocus={!value}
       />
     </Field>
   );
@@ -411,12 +507,15 @@ export function EventPicker({ value, onChange, error, forCosts }: { value: Event
   const finished = useGet<EventPage>(forCosts ? "/events?view=completed" : null).data?.rows;
   const found = useGet<EventPage>(typed ? `/events?q=${encodeURIComponent(slow)}` : null).data?.rows;
   const options = useMemo(() => {
-    if (typed) return (found ?? []).filter((e) => e.status !== "cancelled").map((e) => ({ e, g: "Results" }));
+    if (typed) {
+      const group = (e: EventRow) => (e.status !== "completed" ? "Coming up" : e.receivable > 0 && !forCosts ? "Still owe after their event" : "Finished");
+      return ["Still owe after their event", "Coming up", "Finished"].flatMap((g) => (found ?? []).filter((e) => e.status !== "cancelled" && group(e) === g).map((e) => ({ e, g })));
+    }
     if (forCosts) return [...(open ?? []).slice(0, 8).map((e) => ({ e, g: "Coming up" })), ...(finished ?? []).slice(0, 8).map((e) => ({ e, g: "Just finished" }))];
     return [...(owing ?? []).map((e) => ({ e, g: "Still owe after their event" })), ...(open ?? []).map((e) => ({ e, g: "Coming up" }))];
   }, [typed, found, open, owing, finished, forCosts]);
   return (
-    <Field label={forCosts ? "For an event" : "Customer or booking"} htmlFor={id} error={error} optional={forCosts} hint={forCosts ? "Counts in that event's profit" : undefined}>
+    <Field label={forCosts ? "For an event" : "Customer or booking"} htmlFor={id} error={error} optional={forCosts} help={forCosts ? "It then counts in that event's profit" : undefined}>
       <Combobox
         id={id}
         options={options}
@@ -434,18 +533,16 @@ export function EventPicker({ value, onChange, error, forCosts }: { value: Event
           return (
             <>
               <span className="grow">
-                <span className="text-sm truncate" style={{ display: "block" }}>
-                  {e.customer_name}
-                </span>
-                <span className="caption truncate" style={{ display: "block" }}>
-                  {e.event_type} · <Day date={e.event_date} /> · {e.booking_ref}
+                <span className="text-sm truncate">{e.customer_name}</span>
+                <span className="caption truncate">
+                  {e.event_type}&nbsp;· <Day date={e.event_date} />&nbsp;· <span className="nowrap">{e.booking_ref}</span>
                 </span>
               </span>
               {!forCosts && <span className="num text-xs muted">{left > 0 ? `${rs(left)} left` : "Paid"}</span>}
             </>
           );
         }}
-        placeholder="Name, phone or booking number"
+        placeholder="Name, phone or booking"
         invalid={!!error}
         autoFocus={!value && !forCosts}
       />
@@ -468,7 +565,7 @@ export function Switchy({ on, onChange, label, hint }: { on: boolean; onChange: 
     <button type="button" role="switch" aria-checked={on} className="switch" onClick={() => onChange(!on)}>
       <span className="switch-track" />
       <span>
-        <span className="text-sm strong" style={{ display: "block" }}>
+        <span className="text-sm strong block">
           {label}
         </span>
         {hint && <span className="caption">{hint}</span>}

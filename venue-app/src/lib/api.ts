@@ -3,6 +3,9 @@
 import { useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
+/** The server answers in full sentences; one of them on a line of its own needs no full stop */
+const oneLine = (s: string) => (/[.!?]\s/.test(s) ? s : s.replace(/\.$/, ""));
+
 export class ApiError extends Error {
   constructor(
     public code: string,
@@ -10,12 +13,22 @@ export class ApiError extends Error {
     public status: number,
     public detail: Record<string, unknown> & { fields?: Record<string, string> },
   ) {
-    super(message);
+    super(oneLine(message));
+    if (detail.fields) detail.fields = Object.fromEntries(Object.entries(detail.fields).map(([k, v]) => [k, oneLine(v)]));
   }
 }
 
 // crypto.randomUUID needs https; a phone on the office wifi opening http://192.168… does not have it
 export const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// The venue this page was opened for. It goes with every request, so a page left open in another tab cannot save
+// into a venue that was opened since. The server compares, and `onOther` is told.
+let venue: number | null = null;
+let onOther: () => void = () => {};
+export function atVenue(id: number, changed: () => void) {
+  venue = id;
+  onOther = changed;
+}
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown; key?: string; signal?: AbortSignal } = {}): Promise<T> {
   let res: Response;
@@ -23,7 +36,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     res = await fetch(`/api/v1${path}`, {
       method: init.method ?? "GET",
       signal: init.signal,
-      headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.key ? { "idempotency-key": init.key } : {}) },
+      headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.key ? { "idempotency-key": init.key } : {}), ...(venue ? { "x-venue": String(venue) } : {}) },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch (e) {
@@ -34,6 +47,8 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   if (res.ok) return data as T;
   if (res.status === 401 && !path.startsWith("/session/")) window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
   const { code = "SERVER", message = "Something went wrong. Please try again.", ...detail } = data?.error ?? {};
+  if (code === "NO_VENUE") window.location.assign("/start");
+  if (code === "VENUE_CHANGED") onOther();
   throw new ApiError(code, message, res.status, detail);
 }
 
@@ -81,11 +96,11 @@ export function useSave() {
 
 /** Uploads one file to a transaction */
 export async function attach(entryId: number, file: File): Promise<void> {
-  if (file.size > 5 * 1024 * 1024) throw new Error("Files can be up to 5 MB.");
+  if (file.size > 5 * 1024 * 1024) throw new Error("Files can be up to 5 MB");
   const base64 = await new Promise<string>((ok, bad) => {
     const r = new FileReader();
     r.onload = () => ok(String(r.result).split(",")[1]);
-    r.onerror = () => bad(new Error("The file could not be read."));
+    r.onerror = () => bad(new Error("The file could not be read"));
     r.readAsDataURL(file);
   });
   await api(`/entries/${entryId}/files`, { method: "POST", body: { fileName: file.name, mime: file.type, base64 } });

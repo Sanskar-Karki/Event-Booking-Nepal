@@ -5,6 +5,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore }
 // Dialogs, the side panel, popovers and menus, on the browser's own <dialog> and popover layer:
 // focus stays inside a dialog, Escape closes, and a popover opened inside a panel is drawn above it.
 
+// what each query said on the screen. A sheet of paper is narrower than the window, and printing must not rebuild the page for it
+const onScreen = new Map<string, boolean>();
+function matches(query: string): boolean {
+  if (!window.matchMedia("print").matches) onScreen.set(query, window.matchMedia(query).matches);
+  return onScreen.get(query) ?? window.matchMedia(query).matches;
+}
+
 /** True while the media query matches. Server render assumes a computer. */
 export function useMedia(query: string): boolean {
   return useSyncExternalStore(
@@ -13,52 +20,125 @@ export function useMedia(query: string): boolean {
       m.addEventListener("change", cb);
       return () => m.removeEventListener("change", cb);
     },
-    () => window.matchMedia(query).matches,
+    () => matches(query),
     () => false,
   );
 }
 export const usePhone = () => useMedia("(max-width: 599px)");
 export const useDesktop = () => !useMedia("(max-width: 899px)");
 
-/**
- * React gives autoFocus before a dialog or popover is shown, when nothing hidden can take focus.
- * So a field that wants focus also carries data-autofocus, and the overlay focuses it once it is shown.
- */
 /** Browsers before Safari 17, Chrome 114 and Firefox 125 have no popover layer: there a popover is a plain fixed box. */
 export const canPop = () => typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype;
 const popOpen = (el: HTMLElement) => canPop() && el.matches(":popover-open");
 
+/**
+ * React gives autoFocus before a dialog or popover is shown, when nothing hidden can take focus.
+ * So a field that wants focus also carries data-autofocus, and the overlay focuses it once it is shown.
+ */
 const focusWanted = (root: HTMLElement) => root.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
+
+// Safari treats the focus around a window differently from the others, in two ways.
+// A clicked button gets no focus, so the window has nobody to hand it back to: the last thing pressed gets it just before.
+// And the keyboard's ring appears around the button a window gives the focus to, also after a tap: then it is taken off.
+let pressed: HTMLElement | null = null;
+let byHand = false;
+if (typeof document !== "undefined") {
+  document.addEventListener("click", (e) => (pressed = e.target instanceof Element ? e.target.closest<HTMLElement>("button, a[href]") : null), true);
+  document.addEventListener("pointerdown", () => (byHand = true), true);
+  document.addEventListener("keydown", () => (byHand = false), true);
+}
+const focusQuietly = (el: HTMLElement) => el.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+function noRing() {
+  const at = document.activeElement;
+  if (!byHand || !(at instanceof HTMLElement) || !at.matches("button:focus-visible, a:focus-visible")) return;
+  at.blur();
+  focusQuietly(at);
+}
+function show(d: HTMLDialogElement) {
+  if (pressed?.isConnected && document.activeElement?.contains(pressed)) focusQuietly(pressed);
+  d.showModal();
+  focusWanted(d);
+  noRing();
+}
+function shut(d: HTMLDialogElement) {
+  d.close();
+  noRing();
+}
 
 function useModal(open: boolean) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) {
-      d.showModal();
-      focusWanted(d);
-    }
-    if (!open && d.open) d.close();
+    if (open && !d.open) show(d);
+    if (!open && d.open) shut(d);
   }, [open]);
+  // Taken off the page while it is open: close it first, so that focus goes back to the button it came from
+  useLayoutEffect(() => {
+    const d = ref.current;
+    return () => {
+      if (d?.open) shut(d);
+    };
+  }, []);
   return ref;
 }
+
+/** Open dialogs, newest last. Escape goes to the newest. */
+const openModals: object[] = [];
+
+/**
+ * Escape, caught on the key itself. A browser lets a page refuse only the first "cancel" after a press,
+ * so a dialog that answers "not yet" would be shut by the second one without React knowing.
+ */
+function useEscape(open: boolean, run: () => void) {
+  const latest = useRef(run);
+  useEffect(() => {
+    latest.current = run;
+  });
+  useEffect(() => {
+    if (!open) return;
+    const me = {};
+    openModals.push(me);
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || openModals.at(-1) !== me) return;
+      e.preventDefault();
+      latest.current();
+    };
+    window.addEventListener("keydown", key);
+    return () => {
+      openModals.splice(openModals.indexOf(me), 1);
+      window.removeEventListener("keydown", key);
+    };
+  }, [open]);
+}
+
+/** Only the dialog's own event: closing a file picker inside it without choosing sends a "cancel" that bubbles up here */
+const own = (e: React.SyntheticEvent) => e.target === e.currentTarget;
 
 /** A centred dialog. Escape and a press outside both call onClose, unless it is busy. */
 export function Dialog({ open, onClose, children, className = "", labelledBy, label, busy }: { open: boolean; onClose: () => void; children: React.ReactNode; className?: string; labelledBy?: string; label?: string; busy?: boolean }) {
   const ref = useModal(open);
+  useEscape(open, () => {
+    if (!busy) onClose();
+  });
   return (
     <dialog
       ref={ref}
       className={`dialog ${className}`}
       aria-labelledby={labelledBy}
       aria-label={label}
+      // the back gesture on a phone
       onCancel={(e) => {
+        if (!own(e)) return;
         e.preventDefault();
         if (!busy) onClose();
       }}
+      // shut by the browser itself: keep the state in step
+      onClose={(e) => {
+        if (own(e) && open) onClose();
+      }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
+        if (own(e) && !busy) onClose();
       }}
     >
       {open && children}
@@ -68,19 +148,18 @@ export function Dialog({ open, onClose, children, className = "", labelledBy, la
 
 /**
  * The panel for recording and looking things up: from the right on a computer, from the bottom on a phone.
- * `guard` keeps a half-filled form open when someone presses outside it by mistake; Escape and Close still work.
+ * Escape, the back gesture and a press outside all call `onLeave`, which may ask first. `onShut` runs when it is gone,
+ * also when the browser shut it by itself.
  */
-export function Sheet({ open, onClose, onClosed, guard, children, label }: { open: boolean; onClose: () => void; onClosed?: () => void; guard?: () => boolean; children: React.ReactNode; label?: string }) {
+export function Sheet({ open, onLeave, onShut, children, labelledBy }: { open: boolean; onLeave: () => void; onShut: () => void; children: React.ReactNode; labelledBy?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
+  useEscape(open, onLeave);
   useLayoutEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (open) {
       d.classList.remove("is-closing");
-      if (!d.open) {
-        d.showModal();
-        focusWanted(d);
-      }
+      if (!d.open) show(d);
       return;
     }
     if (!d.open) return;
@@ -88,23 +167,27 @@ export function Sheet({ open, onClose, onClosed, guard, children, label }: { ope
     d.classList.add("is-closing");
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const h = setTimeout(() => {
-      d.close();
+      shut(d);
       d.classList.remove("is-closing");
-      onClosed?.();
+      onShut();
     }, reduced ? 0 : 160);
     return () => clearTimeout(h);
-  }, [open, onClosed]);
+  }, [open, onShut]);
   return (
     <dialog
       ref={ref}
       className="sheet"
-      aria-label={label}
+      aria-labelledby={labelledBy}
       onCancel={(e) => {
+        if (!own(e)) return;
         e.preventDefault();
-        onClose();
+        onLeave();
+      }}
+      onClose={(e) => {
+        if (own(e) && open) onShut();
       }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !guard?.()) onClose();
+        if (own(e)) onLeave();
       }}
     >
       {children}
@@ -132,7 +215,7 @@ export function Popover({ anchor, open, onClose, children, place = "bottom-start
     const el = ref.current;
     if (!el || !anchor) return;
     const r = anchor.getBoundingClientRect();
-    if (matchWidth) el.style.minWidth = `${r.width}px`;
+    if (matchWidth) el.style.width = `${Math.max(r.width, 300)}px`;
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     const vw = window.innerWidth;
@@ -186,6 +269,13 @@ export function Popover({ anchor, open, onClose, children, place = "bottom-start
     };
     const ro = new ResizeObserver(position);
     ro.observe(el);
+    // scrolled out of sight: without its anchor it would float over something else
+    let seen = false;
+    const io = new IntersectionObserver((all) => {
+      if (all.at(-1)!.isIntersecting) seen = true;
+      else if (seen) close.current();
+    });
+    io.observe(anchor);
     window.addEventListener("pointerdown", outside, true);
     window.addEventListener("keydown", key, true);
     window.addEventListener("resize", position);
@@ -193,6 +283,7 @@ export function Popover({ anchor, open, onClose, children, place = "bottom-start
     return () => {
       openPops.splice(openPops.indexOf(el), 1);
       ro.disconnect();
+      io.disconnect();
       window.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("resize", position);

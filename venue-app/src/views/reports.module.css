@@ -1,48 +1,45 @@
 /* Reports: statement style. Hairlines, quiet heads, tabular figures. */
 
-/* the list of reports */
-.index { max-width: 760px; }
-.index a { padding-block: 11px; }
+/* the list of reports, and every statement of two or three columns, share one width */
+@media screen and (min-width: 900px) { .narrow { max-width: 760px; } }
 
-/* the frame around each report */
-button.print { padding-inline: 10px; }
-.asOf { width: 252px; }
+/* what stands beside the title */
+.day { width: 252px; }
 .account { width: 230px; }
-.fade { transition: opacity 150ms; }
-.dimmed { opacity: 0.55; }
-.w860 { max-width: 860px; }
-.w620 { max-width: 620px; }
-.scroll { overflow-x: auto; }
-.name:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-2); }
+@media (max-width: 599px) { .day, .account { flex: 1 1 200px; width: auto; } }
+
+/* a name that opens the account behind it */
+@media (hover: hover) { .name:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-2); } }
+/* the row stays as tight as the others; the thumb gets the space around the words */
+@media (max-width: 899px), (pointer: coarse) { .name { display: inline-block; padding: 10px 0; margin: -10px 0; } }
 
 /* statement tables: tighter rows than the lists */
 table.t td { padding-block: 6px; }
-table.t tbody tr.row:hover { background: var(--hover); }
-table.t tr.group td { padding: 14px 16px 4px; border: 0; font-weight: 500; }
+@media (hover: hover) { table.t tbody tr.row:hover { background: var(--hover); } }
+table.t tr.group th { padding: 14px 16px 4px; border: 0; background: transparent; font-size: 14px; color: var(--text); }
 table.t td.indent { padding-left: 28px; }
 table.t tr:global(.is-total) td { padding-block: 8px; }
 table.t tr.shade td { background: var(--subtle); }
-table.t tr.net td { padding-block: 10px; }
-table.t td.big { font-size: 15px; }
-table.tb th, table.tb td { padding-inline: 10px; }
-@media (min-width: 600px) {
-  table.tb th, table.tb td { padding-inline: 16px; }
-}
+table.t tr.net td { padding-block: 10px; font-size: 15px; }
+@media (max-width: 599px) { table.t td { padding-block: 8px; } }
+/* which side of the books a balance is on */
+.side { display: inline-block; width: 24px; font-size: 12px; font-weight: 400; color: var(--text-3); text-decoration: none; }
 
 /* balance sheet */
 .sheet { display: grid; gap: 16px; align-items: start; }
 @media (min-width: 900px) { .sheet { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 .full { grid-column: 1 / -1; }
-.sideTitle { padding: 12px 16px 0; }
+.sideTitle { padding: 12px 16px 0; font-size: 15px; }
 .sideBody { padding: 0 16px 8px; }
 .grp { padding-top: 10px; }
-.grpHead { padding-bottom: 2px; }
-.sub { padding-left: 12px; }
-.sum { padding: 9px 16px; border-top: 1px solid var(--line); }
+.grpHead { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 2px; font-size: 14px; }
+.sub { display: block; padding-left: 12px; }
+.sum { display: flex; justify-content: space-between; gap: 16px; padding: 9px 16px; border-top: 1px solid var(--line); font-size: 15px; font-weight: 500; }
 .sumLast { background: var(--subtle); }
+@media (max-width: 899px), (pointer: coarse) { .sideBody :global(.fact), .part :global(.fact) { padding-block: 8px; } }
 
 /* cash flow */
-.end { padding: 10px 16px; }
+.end { display: flex; justify-content: space-between; gap: 16px; padding: 10px 16px; font-size: 15px; font-weight: 500; }
 .close { border-top: 1px solid var(--line); background: var(--subtle); }
 .part { padding: 8px 16px; border-top: 1px solid var(--hair); }
 
@@ -56,9 +53,23 @@ table.tb th, table.tb td { padding-inline: 10px; }
   .bucket { flex-direction: column; }
 }
 
-/* VAT */
-.vatFoot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--hair); }
-.vatNote { flex: 1; min-width: 220px; }
-
 /* one account */
-.what { max-width: 420px; }
+/* the running balance is quiet, zero included */
+.then:global(.num) { color: inherit; }
+
+/* ---------- on paper: tight enough that a month fits on one sheet ---------- */
+@media print {
+  table.t td { padding-block: 3px; }
+  table.t tr.group th { padding: 8px 12px 2px; font-size: 12px; }
+  table.t td.indent { padding-left: 22px; }
+  table.t tr:global(.is-total) td { padding-block: 4px; }
+  table.t tr.net td { padding-block: 6px; font-size: 13px; }
+  .sheet { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  .sideTitle { padding: 10px 12px 0; }
+  .sideBody { padding: 0 12px 6px; }
+  .grp { padding-top: 8px; }
+  .grpHead { font-size: 12px; }
+  .sideBody :global(.fact), .part :global(.fact) { padding-block: 2px; font-size: 12px; }
+  .sum, .end { padding: 6px 12px; font-size: 13px; }
+  .part { padding: 6px 12px; }
+}

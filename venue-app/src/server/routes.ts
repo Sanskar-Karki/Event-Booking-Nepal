@@ -1,12 +1,17 @@
 import { z } from "zod";
 import * as S from "@/shared/schemas";
 import type { Role } from "@/shared/permissions";
-import { addDays } from "@/shared/dates";
+import { addDays, FIRST_DAY, LAST_DAY } from "@/shared/dates";
 import { change, get, type Query } from "./core/http";
 import { hashPassword, newApiKey, sha256 } from "./core/auth";
+import { codeHash, INVITE_DAYS, joinCode, readable } from "./core/signup";
+import { planOf, serviceContact } from "./core/plan";
 import { sql, type Ctx, type Tx } from "./core/db";
 import { AppError, notFound } from "./core/errors";
 import * as bills from "./modules/accounts/bills";
+import * as calendar from "./modules/booking/calendar";
+import * as halls from "./modules/booking/halls";
+import * as holds from "./modules/booking/holds";
 import { audit, todayFor } from "./core/ledger";
 import * as ev from "./core/events";
 import * as lists from "./core/lists";
@@ -23,7 +28,7 @@ const str = (q: Query, k: string) => q.get(k)?.trim().slice(0, 200) || undefined
 function day(q: Query, k: string): string | undefined {
   const v = q.get(k);
   if (!v) return undefined;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)) || v < "2000-01-01" || v > "2089-12-31") throw new AppError("INVALID", `${k} must be a date like 2026-12-01.`, 400);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)) || v < FIRST_DAY || v > LAST_DAY) throw new AppError("INVALID", `${k} must be a date like 2026-12-01.`, 400);
   return v;
 }
 function range(q: Query): [string, string] {
@@ -33,32 +38,22 @@ function range(q: Query): [string, string] {
   return [from, to];
 }
 
-// ---------- home ----------
+// ---------- home, and the counts beside the menu ----------
 get("/overview", "events.view", async (tx, ctx) => {
   const today = todayFor(ctx);
   const t = ctx.tenantId;
-  const [due, recent, upcoming] = [
-    await reports.receivables(tx, ctx),
-    (await lists.entries(tx, ctx, ctx.can("books.view") ? { limit: 12 } : { limit: 12, type: "collection,refund" })).rows,
-    (await lists.events(tx, ctx, { view: "upcoming", q: "" })).rows.slice(0, 6),
-  ];
+  const due = await reports.receivables(tx, ctx);
+  const upcoming = (await lists.events(tx, ctx, { view: "upcoming", q: "" })).rows.slice(0, 6);
   const waiting = (await lists.events(tx, ctx, { view: "waiting", q: "" })).rows;
-  const advances = await tx.one<{ held: number; n: number }>(sql`select coalesce(sum(b), 0)::bigint as held, count(*) as n from (select sum(l.credit - l.debit) as b from journal_lines l join accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id and a.system_key = 'advances' where l.tenant_id = ${t} group by l.event_id having sum(l.credit - l.debit) > 0) x`);
-  const base = { today, receivable: { total: due.total, count: due.rows.length, top: due.rows.sort((a, b) => b.due - a.due).slice(0, 5) }, advances, recent, upcoming, waiting };
-  if (!ctx.can("reports.view")) return base;
-  const month = await reports.periodFor(tx, ctx, today);
-  const prevEnd = addDays(month.start_date, -1);
-  const prev = await tx.maybe<{ id: number; label: string; status: string; start_date: string }>(sql`select id, label, status, start_date from periods where tenant_id = ${t} and end_date = ${prevEnd}`);
-  const elapsed = Math.round((Date.parse(today) - Date.parse(month.start_date)) / 864e5);
-  const samePoint = prev ? addDays(prev.start_date, elapsed) : prevEnd;
-  const pl = await reports.profitLoss(tx, ctx, month.start_date, month.end_date, prev?.start_date ?? prevEnd, samePoint < prevEnd ? samePoint : prevEnd);
-  const full = { ...base, month, previousMonth: prev, pl, trend: await reports.trend(tx, ctx, 6) };
-  if (!ctx.can("books.view")) return full;
+  // holds that ran out or end by tomorrow: someone has to call the family
+  const holds = (await lists.events(tx, ctx, { view: "held", q: "" })).rows.filter((e) => e.hold_until && e.hold_until <= addDays(today, 1));
+  const base = { today, receivable: { total: due.total, count: due.rows.length, top: due.rows.sort((a, b) => b.due - a.due).slice(0, 5) }, upcoming, waiting, holds };
+  if (!ctx.can("books.view")) return base;
   const b = await books.bills(tx, ctx, { view: "open", q: "" });
   const toClose = await tx.many<{ id: number; label: string; status: string }>(sql`select id, label, status from periods where tenant_id = ${t} and end_date < ${today} and status <> 'closed' order by start_date`);
-  const start = await tx.one<{ entries: number; opening: boolean; event: boolean; staff: boolean }>(sql`select (select count(*) from journal_entries where tenant_id = ${t}) as entries,
+  const start = await tx.one<{ entries: number; halls: boolean; opening: boolean; event: boolean; staff: boolean }>(sql`select (select count(*) from journal_entries where tenant_id = ${t}) as entries, exists (select 1 from halls where tenant_id = ${t}) as halls,
     exists (select 1 from journal_entries where tenant_id = ${t} and type = 'opening') as opening, exists (select 1 from events where tenant_id = ${t}) as event, (select count(*) from memberships where tenant_id = ${t}) > 1 as staff`);
-  return { ...full, start: start.entries < 10 ? start : undefined, money: await lists.moneyAccounts(tx, ctx), cash: await reports.cashTrend(tx, ctx, 60), bills: { ...b.totals, next: b.rows.slice(0, 5) }, toClose };
+  return { ...base, start: start.entries < 10 ? start : undefined, bills: b.totals, toClose };
 });
 
 // ---------- money: owed, received ----------
@@ -66,17 +61,19 @@ get("/money", "events.view", async (tx, ctx) => {
   const month = await reports.periodFor(tx, ctx, todayFor(ctx));
   return lists.desk(tx, ctx, month);
 });
-// money taken from and given back to customers, which the front desk may see as well
-get("/money/received", "events.view", (tx, ctx, q) => {
-  const [from, to] = range(q);
-  return lists.entries(tx, ctx, { type: "collection,refund", from, to, cursor: str(q, "cursor") });
+// money taken from and given back to customers, which the front desk may see as well. A search looks through every month.
+get("/money/received", "events.view", async (tx, ctx, q) => {
+  const find = str(q, "q");
+  const [from, to] = find ? [] : range(q);
+  const page = await lists.entries(tx, ctx, { type: "collection,refund", q: find, from, to, cursor: str(q, "cursor") });
+  return { ...page, totals: from && to ? await lists.received(tx, ctx, from, to) : null };
 });
 
 // ---------- events ----------
 get("/events", "events.view", (tx, ctx, q) => lists.events(tx, ctx, { view: (str(q, "view") ?? "all") as lists.EventView, q: str(q, "q") ?? "", cursor: str(q, "cursor") }));
 get("/events/:id", "events.view", (tx, ctx, _q, p) => lists.event(tx, ctx, Number(p.id)));
-change("POST", "/events", "events.manage", S.eventCreate, (tx, ctx, v) => ev.createEvent(tx, ctx, v));
-change("PUT", "/events/:id", "events.manage", S.eventUpdate, (tx, ctx, v, p) => ev.updateEvent(tx, ctx, Number(p.id), v));
+change("POST", "/events", "bookings.add", S.eventCreate, (tx, ctx, v) => ev.createEvent(tx, ctx, v));
+change("PUT", "/events/:id", "bookings.add", S.eventUpdate, (tx, ctx, v, p) => ev.updateEvent(tx, ctx, Number(p.id), v));
 change("POST", "/events/sync", "events.manage", S.eventSync, (tx, ctx, v) => ev.syncEvent(tx, ctx, v));
 change("POST", "/events/:id/collections", "money.collect", S.collect, (tx, ctx, v, p) => {
   if (v.opening && !ctx.can("accounts.setup")) throw new AppError("FORBIDDEN", "Only the owner or accountant can bring forward opening advances.", 403);
@@ -92,6 +89,22 @@ change("POST", "/events/:id/credit-notes", "refunds", S.creditNote, (tx, ctx, v,
 change("POST", "/events/:id/charges", "events.manage", S.extraCharge, (tx, ctx, v, p) => ev.extraCharge(tx, ctx, Number(p.id), v));
 change("POST", "/events/:id/keep-advance", "refunds", S.eventAmountReason, (tx, ctx, v, p) => ev.forfeit(tx, ctx, Number(p.id), v));
 change("POST", "/events/:id/write-off", "refunds", S.eventAmountReason, (tx, ctx, v, p) => ev.writeOff(tx, ctx, Number(p.id), v));
+
+// ---------- booking: calendar, halls, prices ----------
+get("/calendar", "bookings.view", (tx, ctx, q) => calendar.calendar(tx, ctx, ...range(q)));
+change("PUT", "/calendar/day", "bookings.add", S.calendarDay, (tx, ctx, v) => calendar.markDay(tx, ctx, v));
+get("/customers", "bookings.add", async (tx, ctx, q) => ((str(q, "q") ?? "").length < 2 ? [] : calendar.customers(tx, ctx, str(q, "q")!)));
+change("POST", "/events/:id/confirm", "bookings.add", none, (tx, ctx, _v, p) => holds.confirmHold(tx, ctx, Number(p.id)));
+change("POST", "/events/:id/hold", "bookings.add", S.hold, (tx, ctx, v, p) => holds.extendHold(tx, ctx, Number(p.id), v.until));
+change("POST", "/events/:id/release", "bookings.add", S.release, (tx, ctx, v, p) => holds.releaseHold(tx, ctx, Number(p.id), v.reason));
+get("/halls", "bookings.view", (tx, ctx) => halls.halls(tx, ctx));
+change("POST", "/halls", "settings.manage", S.hall, (tx, ctx, v) => halls.saveHall(tx, ctx, v));
+change("PUT", "/halls/:id", "settings.manage", S.hall, (tx, ctx, v, p) => halls.saveHall(tx, ctx, v, Number(p.id)));
+change("POST", "/halls/order", "settings.manage", z.object({ ids: z.array(z.number().int().positive()).min(1).max(200) }), (tx, ctx, v) => halls.orderHalls(tx, ctx, v.ids));
+get("/price-list", "bookings.add", async (tx, ctx) => ({ items: await halls.priceList(tx, ctx), rules: await halls.rules(tx, ctx) }));
+change("POST", "/price-list", "settings.manage", S.priceItem, (tx, ctx, v) => halls.savePrice(tx, ctx, v));
+change("PUT", "/price-list/:id", "settings.manage", S.priceItem, (tx, ctx, v, p) => halls.savePrice(tx, ctx, v, Number(p.id)));
+change("PUT", "/booking-rules", "settings.manage", S.bookingRules, (tx, ctx, v) => halls.saveRules(tx, ctx, v));
 
 // ---------- suppliers and bills ----------
 get("/suppliers", "books.view", (tx, ctx) => books.suppliers(tx, ctx));
@@ -119,7 +132,7 @@ get("/entries/:id", "events.view", async (tx, ctx, _q, p) => {
   return { ...e, reversible: money.reversible(e.entry.type as never) && !e.entry.reversed_by };
 });
 // a printout is counted before it is printed: the first is the original, every later one a copy
-change("POST", "/entries/:id/prints", "events.view", none, (tx, ctx, _v, p) => logPrint(tx, ctx, Number(p.id)));
+change("POST", "/entries/:id/prints", "events.view", none, (tx, ctx, _v, p) => logPrint(tx, ctx, Number(p.id)), { always: true });
 change("POST", "/entries/:id/reverse", "books.reverse", S.reverse, (tx, ctx, v, p) => money.reverse(tx, ctx, Number(p.id), v));
 change("POST", "/entries/:id/files", "money.collect", S.attachment, async (tx, ctx, v, p) => {
   const bytes = Buffer.from(v.base64, "base64");
@@ -164,14 +177,18 @@ get("/reports/event-profit", "reports.view", (tx, ctx, q) => reports.eventProfit
 get("/reports/ledger/:id", "books.view", (tx, ctx, q, p) => reports.ledger(tx, ctx, Number(p.id), ...range(q)));
 get("/reports/health", "books.view", (tx, ctx) => books.health(tx, ctx));
 
-get("/books/overview", "books.view", async (tx, ctx) => ({ ...(await reports.accountsOverview(tx, ctx)), money: await lists.moneyAccounts(tx, ctx) }));
+get("/books/overview", "books.view", async (tx, ctx) => ({ ...(await reports.accountsOverview(tx, ctx)), months: await reports.trend(tx, ctx, 12), money: await lists.moneyAccounts(tx, ctx) }));
 get("/books/journal", "books.view", (tx, ctx, q) => {
   const [from, to] = range(q);
   return reports.journal(tx, ctx, { from, to, cursor: str(q, "cursor") });
 });
 
 // ---------- months ----------
-get("/periods", "reports.view", (tx, ctx) => periods.listPeriods(tx, ctx));
+get("/periods", "events.view", async (tx, ctx) => {
+  const list = await periods.listPeriods(tx, ctx);
+  // the front desk needs the months and which are closed, not what they earned
+  return ctx.can("reports.view") ? list : list.map((p) => ({ ...p, income: 0, expense: 0, entries: 0, history: [] }));
+});
 get("/periods/:id/checklist", "books.view", (tx, ctx, _q, p) => periods.checklist(tx, ctx, Number(p.id)));
 change("POST", "/periods/:id", "month.close", S.periodAction, (tx, ctx, v, p) => periods.setPeriod(tx, ctx, Number(p.id), v.action, v.reason));
 
@@ -183,6 +200,7 @@ get("/accounts", "money.collect", async (tx, ctx) => {
 change("POST", "/accounts", "accounts.setup", S.account, (tx, ctx, v) => setup.saveAccount(tx, ctx, v));
 change("PUT", "/accounts/:id", "accounts.setup", S.accountUpdate, (tx, ctx, v, p) => setup.saveAccount(tx, ctx, v, Number(p.id)));
 change("POST", "/opening-balances", "accounts.setup", S.opening, (tx, ctx, v) => setup.setOpening(tx, ctx, v));
+change("PUT", "/books-open", "accounts.setup", S.booksOpen, (tx, ctx, v) => setup.setBooksOpen(tx, ctx, v.date));
 
 // ---------- search, activity ----------
 get("/search", null, async (tx, ctx, q) => ((str(q, "q") ?? "").length < 2 ? { events: [], suppliers: [], bills: [], entries: [], accounts: [] } : lists.search(tx, ctx, str(q, "q")!)));
@@ -191,7 +209,7 @@ get("/activity", "audit.view", (tx, ctx, q) => lists.activity(tx, ctx, { q: str(
 // ---------- settings ----------
 const taxRates = (tx: Tx, ctx: Ctx) => tx.many(sql`select id, kind, name, rate_bp, is_default, active from tax_rates where tenant_id = ${ctx.tenantId} order by kind desc, rate_bp desc`);
 get("/venue", null, async (tx, ctx) => ({
-  venue: await tx.one(sql`select id, name, address, city, phone, pan, vat_registered, purchase_policy, books_open_date from tenants where id = ${ctx.tenantId}`),
+  venue: await tx.one(sql`select id, name, address, city, phone, pan, vat_registered, purchase_policy, books_open_date, exists (select 1 from journal_entries where tenant_id = ${ctx.tenantId}) as books_started from tenants where id = ${ctx.tenantId}`),
   taxRates: await taxRates(tx, ctx),
 }));
 change("PUT", "/venue", "settings.manage", S.venue, async (tx, ctx, v) => {
@@ -212,11 +230,30 @@ change("POST", "/tax-rates", "settings.manage", S.taxRate, (tx, ctx, v) => saveR
 change("PUT", "/tax-rates/:id", "settings.manage", S.taxRate, (tx, ctx, v, p) => saveRate(tx, ctx, v, Number(p.id)));
 
 get("/staff", "settings.manage", (tx, ctx) => tx.many(sql`select u.id, u.name, u.phone, u.email, m.role from memberships m join users u on u.id = m.user_id where m.tenant_id = ${ctx.tenantId} order by u.id`));
+// Someone who already has a login is only invited, and joins with a code: a phone number alone proves nothing.
 change("POST", "/staff", "settings.manage", S.staff, async (tx, ctx, v) => {
-  const u = await tx.one<{ id: number }>(sql`select app.staff_add(${v.name}, ${v.phone}, ${v.email}, ${await hashPassword(v.password)}, ${v.role}) as id`);
-  await audit(tx, ctx, "Added staff", `${v.name} as ${v.role}`, "user", u.id);
-  return u;
+  const code = joinCode();
+  const u = await tx.one<{ user_id: number; invited: boolean }>(sql`select * from app.staff_add(${v.name}, ${v.phone}, ${v.email}, ${await hashPassword(v.password)}, ${v.role}, ${codeHash(code)}, ${ctx.userName}, ${INVITE_DAYS})`);
+  await audit(tx, ctx, u.invited ? "Invited" : "Added staff", `${v.name} as ${v.role}`, "user", u.user_id);
+  return u.invited ? { invited: true, name: v.name, phone: v.phone, role: v.role, code, days: INVITE_DAYS } : { invited: false };
 });
+get("/invitations", "settings.manage", (tx, ctx) => tx.many(sql`select id, name, phone, role, expires_at, expires_at < now() as over from invitations where tenant_id = ${ctx.tenantId} and closed_at is null order by id`));
+/** The code is shown once and never kept, so a lost one is replaced. The old one stops working. */
+change("POST", "/invitations/:id/code", "settings.manage", none, async (tx, ctx, _v, p) => {
+  const i = await tx.maybe<{ name: string; phone: string; role: Role }>(sql`select name, phone, role from invitations where tenant_id = ${ctx.tenantId} and id = ${Number(p.id)} and closed_at is null`);
+  if (!i) throw notFound("This invitation");
+  const code = joinCode();
+  await tx.run(sql`select app.staff_add(${i.name}, ${i.phone}, '', ${await hashPassword(readable())}, ${i.role}, ${codeHash(code)}, ${ctx.userName}, ${INVITE_DAYS})`);
+  await audit(tx, ctx, "Invited", `${i.name} as ${i.role}, with a new code`, "user");
+  return { invited: true, ...i, code, days: INVITE_DAYS };
+});
+change("DELETE", "/invitations/:id", "settings.manage", none, async (tx, ctx, _v, p) => {
+  const i = await tx.maybe<{ name: string }>(sql`select name from invitations where tenant_id = ${ctx.tenantId} and id = ${Number(p.id)} and closed_at is null`);
+  if (!i) throw notFound("This invitation");
+  await tx.run(sql`select app.staff_uninvite(${Number(p.id)})`);
+  await audit(tx, ctx, "Withdrew an invitation", i.name, "user");
+  return { ok: true };
+}, { always: true });
 async function keepAnOwner(tx: Tx, ctx: Ctx, userId: number) {
   await tx.run(sql`select 1 from tenants where id = ${ctx.tenantId} for update`);
   const left = await tx.one<{ n: number }>(sql`select count(*) as n from memberships where tenant_id = ${ctx.tenantId} and role = 'Owner' and user_id <> ${userId}`);
@@ -239,14 +276,21 @@ change("POST", "/staff/:id/password", "settings.manage", S.newPassword, async (t
   if (!r.ok) throw new AppError("OTHER_VENUE", `${who.name} also works at a venue you do not own, so only they can change their password.`, 409);
   await audit(tx, ctx, "Set a new password", `For ${who.name}`, "user", id);
   return { ok: true };
-});
+}, { always: true });
 change("DELETE", "/staff/:id", "settings.manage", none, async (tx, ctx, _v, p) => {
   await keepAnOwner(tx, ctx, Number(p.id));
   const n = await tx.run(sql`delete from memberships where tenant_id = ${ctx.tenantId} and user_id = ${Number(p.id)}`);
   if (!n) throw notFound("This person");
   await audit(tx, ctx, "Removed staff", "Access to this venue removed", "user", Number(p.id));
   return { ok: true };
-});
+}, { always: true });
+
+// ---------- the venue's own plan ----------
+get("/plan", "settings.manage", async (tx, ctx) => ({
+  ...(await planOf(tx, ctx)),
+  contact: serviceContact(),
+  payments: await tx.many(sql`select id, paid_on, amount, covers_until, note from plan_payments where tenant_id = ${ctx.tenantId} and removed_at is null order by covers_until desc`),
+}));
 
 get("/api-keys", "settings.manage", (tx, ctx) => tx.many(sql`select id, name, hint, created_by, created_at, last_used_at, revoked_at from api_keys where tenant_id = ${ctx.tenantId} order by id desc`));
 change("POST", "/api-keys", "settings.manage", S.apiKey, async (tx, ctx, v) => {
@@ -260,4 +304,4 @@ change("DELETE", "/api-keys/:id", "settings.manage", none, async (tx, ctx, _v, p
   if (!k) throw notFound("This connection");
   await audit(tx, ctx, "Disconnected a system", k.name, "api_key", Number(p.id));
   return { ok: true };
-});
+}, { always: true });

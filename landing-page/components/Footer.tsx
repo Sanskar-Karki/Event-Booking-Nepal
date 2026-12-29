@@ -1,13 +1,13 @@
 import Link from "next/link";
+import type { Item } from "./Header";
 
-export default function Footer({ note, links }: { note: string; links: { href: string; label: string }[] }) {
+export default function Footer({ note, links }: { note: string; links: Item[] }) {
   return (
     <footer className="footer">
       <div className="wrap footer-inner">
-        <p>© {new Date().getFullYear()} Sewa · {note}</p>
+        <p><strong>Sewa</strong> {note}</p>
         <nav aria-label="Footer">
           {links.map((l) => <Link key={l.href} href={l.href}>{l.label}</Link>)}
-          <Link href="/">Main menu</Link>
         </nav>
       </div>
     </footer>

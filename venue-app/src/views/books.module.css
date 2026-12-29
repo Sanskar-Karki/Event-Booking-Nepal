@@ -1,6 +1,6 @@
 /* ---------- close month ---------- */
 /* the list of months, and the chosen month first on narrower screens */
-.months { display: grid; gap: 16px; align-items: start; }
+.months { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .list { order: 2; }
 .panel { order: 1; }
 @media (min-width: 1200px) {
@@ -10,6 +10,7 @@
 }
 .list > :first-child { border-top: 0; }
 .chosen:global(.list-row), .chosen:global(.list-row):hover { background: var(--selected); }
+.chosen :global(.ghost) { color: var(--text-2); }
 .state { width: 86px; }
 
 .sums { display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 0 16px 12px; font-size: 14px; color: var(--text-2); }
@@ -27,17 +28,15 @@
 .history { padding: 12px 16px; border-top: 1px solid var(--hair); }
 
 /* ---------- accounts ---------- */
-/* filters on one line from 900px, stacked above that */
-.bar { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; justify-content: space-between; }
-@media (min-width: 900px) {
-  .bar { flex-direction: row; align-items: center; }
-}
-.account { max-width: 440px; }
 /* the edit pencil stays quiet until pointed at */
 .quiet:global(.icon-btn) { color: var(--text-4); }
-.quiet:global(.icon-btn):hover:not(:disabled) { color: var(--text); }
+@media (hover: hover) { .quiet:global(.icon-btn):hover:not(:disabled) { color: var(--text); } }
 
 /* ---------- activity ---------- */
 .feed > :first-child > :first-child { border-top: 0; }
 .day { padding: 6px 16px; font-size: 12px; font-weight: 500; color: var(--text-2); background: var(--subtle); border-top: 1px solid var(--hair); }
 .summary { color: var(--text-2); font-weight: 400; }
+/* a log is read, so its sentences are never cut; a line of several is read from its top */
+.act :global(.two-top) { display: block; white-space: normal; }
+.feed :global(.list-row) { align-items: flex-start; }
+.at { line-height: 20px; white-space: nowrap; }

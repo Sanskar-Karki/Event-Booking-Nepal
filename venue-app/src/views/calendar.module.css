@@ -1,0 +1,131 @@
+/* The register: a week is a band of seven days, a hall is a row, and every day has a morning and an evening half.
+   From 1200px it is drawn in full. Below that a month of small marks, with the chosen day written out beside or under it. */
+.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; }
+.nav { display: flex; align-items: center; gap: 4px; }
+.month { font-size: 16px; }
+/* a dot between two facts; the one that would start a line is cut off */
+.facts { display: flex; flex-wrap: wrap; margin-left: -20px; clip-path: inset(0 0 0 20px); font-size: 13px; color: var(--text-2); }
+.facts > * { position: relative; padding-left: 20px; }
+.facts > *::before { content: "·"; position: absolute; left: 8px; color: var(--text-3); }
+
+/* ---------- the register ---------- */
+.register { --h: var(--row, 32px); width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+@media (pointer: coarse) { .register { --h: max(var(--row, 32px), 44px); } }
+.register .gutter { width: 120px; }
+.band th { height: 40px; padding: 0; font-weight: 400; text-align: left; background: var(--subtle); border-bottom: 1px solid var(--line); }
+.register tbody + tbody .band th { border-top: 1px solid var(--line-2); }
+.band th + th { border-left: 1px solid var(--line); }
+.band th[data-wedding] { background: var(--wedding); }
+.dayBtn { display: flex; align-items: center; gap: 6px; width: 100%; height: 100%; min-height: 40px; padding: 0 8px; border: 0; background: transparent; color: var(--text-2); text-align: left; font-size: 12px; }
+@media (hover: hover) { .dayBtn:hover { background: var(--hover); } }
+.dayBtn:focus-visible { outline-offset: -2px; }
+.dayBtn b { font-size: 15px; font-weight: 500; color: var(--text); }
+.dayBtn .ad { margin-left: auto; color: var(--text-3); white-space: nowrap; }
+/* where the month's name is written as well, the AD date needs a wide column */
+.dayBtn { container-type: inline-size; }
+@container (max-width: 160px) { .dayBtn .ad[data-tight] { display: none; } }
+.band th[data-wedding] .dayBtn, .band th[data-wedding] .ad { color: var(--wedding-ink); }
+.band th[data-out] .dayBtn b { font-weight: 400; color: var(--text-3); }
+.band th[data-today] b { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px; border-radius: 6px; background: var(--ink-strong); color: var(--on-ink); }
+
+.row th { height: var(--h); padding: 0 8px 0 16px; text-align: left; font-size: 13px; font-weight: 400; color: var(--text-2); }
+.row td[colspan="2"] .bk { padding-inline: 8px; }
+.row th > :global(.caption) { display: block; }
+.row td { height: var(--h); padding: 2px; }
+.row + .row th, .row + .row td { border-top: 1px solid var(--hair); }
+.row td[data-start] { border-left: 1px solid var(--line); }
+.row td[data-past] { background: var(--subtle); }
+
+.bk, .free { display: flex; flex-direction: column; justify-content: center; width: 100%; height: calc(var(--h) - 5px); min-width: 0; padding: 0 4px; border: 0; border-radius: 5px; font-size: 12px; line-height: 1.35; text-align: left; }
+.bk { background: var(--booked); color: var(--booked-ink); font-weight: 500; transition: background-color 120ms var(--ease); }
+@media (hover: hover) { .bk:hover { background: var(--booked-hover); } }
+.bk { container-type: inline-size; }
+.bk > span { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.short { display: none; }
+@container (max-width: 88px) {
+  /* the letter goes to a second line when it does not fit, and that line is not shown */
+  .short { display: flex; flex-wrap: wrap; column-gap: 0.25em; height: 1.35em; overflow: hidden; }
+  .short > :first-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  /* still read out */
+  .full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+.bk small { font-size: 11px; font-weight: 400; }
+.bk[data-s="held"] { background: var(--surface); border: 1.5px dashed var(--held-line); padding: 0 2.5px; }
+@media (hover: hover) { .bk[data-s="held"]:hover { background: var(--booked); } }
+.bk[data-s="done"] { background: var(--fill); color: var(--text-2); font-weight: 400; }
+.bk[data-s="ended"] { background: transparent; color: var(--text-3); font-weight: 400; text-decoration: line-through; }
+@media (hover: hover) { .bk[data-s="done"]:hover, .bk[data-s="ended"]:hover { color: var(--text); } }
+.bk:focus-visible, .free:focus-visible { outline-offset: 0; border-radius: 5px; }
+/* a free half stays blank until the pointer is on it */
+.free { align-items: center; background: transparent; color: transparent; }
+@media (hover: hover) { .free:hover { background: var(--hover); color: var(--text-2); } }
+.free:focus-visible { color: var(--text-2); }
+
+/* choosing the wedding dates of the month */
+.marking .row { opacity: 0.4; pointer-events: none; }
+.marking .dayBtn { cursor: pointer; box-shadow: inset 0 0 0 1px var(--line-2); }
+.marking .dayBtn[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--wedding-ink); }
+.strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; padding: 8px 8px 8px 16px; border-radius: var(--radius); background: var(--wedding); color: var(--wedding-ink); font-size: 14px; }
+
+.key { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; font-size: 13px; color: var(--text-2); }
+.key > span { display: inline-flex; align-items: center; gap: 8px; }
+.key i { width: 20px; height: 12px; border-radius: 3px; }
+.key i[data-k="booked"] { background: var(--booked); box-shadow: inset 0 0 0 1px var(--held-line); }
+.key i[data-k="held"] { border: 1.5px dashed var(--held-line); }
+.key i[data-k="done"] { background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); }
+.key i[data-k="wedding"] { background: var(--wedding); box-shadow: inset 0 0 0 1px var(--wedding-ink); }
+
+/* ---------- a month of marks ---------- */
+.split { display: grid; gap: 24px; align-items: start; }
+@media (min-width: 900px) { .split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 8px; }
+.dow { padding: 4px 0 0; text-align: center; font-size: 12px; color: var(--text-3); }
+.cell { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 56px; padding: 6px 6px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text); text-align: left; }
+@media (hover: hover) { .cell:hover { background: var(--hover); } }
+/* two dates need room between them; where there is none, the English date is under the month, in words */
+.cellTop { container-type: inline-size; }
+@container (max-width: 32px) { .cellTop > span:last-child { display: none; } }
+.cell[data-past] { color: var(--text-3); }
+.cell[data-wedding] { background: var(--wedding); }
+.cell[aria-pressed="true"] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+.cellTop { display: flex; align-items: baseline; justify-content: space-between; font-size: 15px; line-height: 1.2; }
+.cellTop span:last-child { font-size: 11px; color: var(--text-3); }
+.cell[data-today] .cellTop span:first-child { min-width: 22px; margin: -2px 0 -2px -3px; padding: 2px 3px; border-radius: 5px; background: var(--ink-strong); color: var(--on-ink); text-align: center; }
+.cell[data-wedding] .cellTop span:last-child { color: var(--wedding-ink); }
+.marks { display: flex; flex-direction: column; gap: 3px; width: 100%; }
+.marks > span { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.marks i { height: 5px; border-radius: 1.5px; background: var(--line); }
+.cell[data-wedding] .marks i { background: var(--surface); }
+.cell .marks i[data-s="booked"] { background: var(--booked-ink); }
+.cell .marks i[data-s="held"] { background: repeating-linear-gradient(90deg, var(--held-line) 0 3px, transparent 3px 5px); }
+.dayPart { scroll-margin-top: calc(42vh - 62px); }
+.dayTitle { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; margin-bottom: 12px; }
+
+/* ---------- choosing a month ---------- */
+.months { width: 280px; padding: 12px; }
+.monthsHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.monthsGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.monthsGrid button { height: 40px; border: 0; border-radius: var(--radius-sm); background: transparent; font-size: 14px; }
+@media (hover: hover) { .monthsGrid button:hover { background: var(--hover); } }
+.monthsGrid button[aria-current="true"] { background: var(--ink-strong); color: var(--on-ink); }
+.monthsGrid button[data-now] { box-shadow: inset 0 0 0 1px var(--text); }
+
+@media (max-width: 599px) {
+  .grid { gap: 2px; padding: 8px 6px; }
+  .cell { padding: 6px 5px 8px; }
+  .nav { width: 100%; }
+  .nav .month { flex: 1; }
+}
+
+/* on paper the month is the title, and the weeks share the height of one sheet of A4 on its side */
+@media print {
+  .bar { align-items: baseline; margin-bottom: 8px; }
+  .month { font-size: 22px; }
+  .register { --h: clamp(18px, (596px / var(--weeks) - 26px) / var(--halls), 60px); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .register .gutter { width: 108px; }
+  .register tbody { break-inside: avoid; }
+  .band th, .dayBtn { height: 24px; min-height: 24px; }
+  .row th { padding: 0 4px 0 12px; font-size: 12px; }
+  .bk { line-height: 1.25; }
+  .key { margin-top: 8px; font-size: 11px; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}

@@ -1,28 +1,24 @@
-import Header from "@/components/Header";
 import Footer from "@/components/Footer";
-import { site } from "@/lib/site";
+import Header from "@/components/Header";
+import { site, start } from "@/lib/site";
+import "@/styles/business.css";
 
 const signIn = site.appUrl ? [{ href: `${site.appUrl}/login`, label: "Sign in" }] : [];
+const links = [
+  { href: "/business#how", label: "How it works" },
+  { href: "/business#bookings", label: "Bookings" },
+  { href: "/business#accounts", label: "Accounts" },
+  { href: "/business#questions", label: "Questions" },
+  ...signIn,
+];
 
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="theme-owner">
+    <div className="site">
       <a href="#main" className="skip">Skip to content</a>
-      <Header
-        home="/business"
-        brand="for Business"
-        nav={[
-          { href: "/business#story", label: "How it works" },
-          { href: "/business#bookings", label: "Bookings" },
-          { href: "/business#accounts", label: "Accounting" },
-          { href: "/business#faq", label: "Questions" },
-          ...signIn,
-        ]}
-        cta={{ href: "/business#contact", label: "Request a demo" }}
-        switchTo={{ href: "/venues", label: "I'm a guest" }}
-      />
+      <Header home="/business" brand="for Business" links={links} cta={start} switchTo={{ href: "/venues", label: "I’m a guest" }} />
       <main id="main">{children}</main>
-      <Footer note="Booking and accounting for venues" links={[{ href: "/business#bookings", label: "Bookings" }, { href: "/business#accounts", label: "Accounting" }, { href: "/venues", label: "Find a venue" }, ...signIn]} />
+      <Footer note="Bookings and accounts for party palaces" links={[{ href: "/venues", label: "Find a venue" }, ...signIn]} />
     </div>
   );
 }

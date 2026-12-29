@@ -6,6 +6,7 @@ import { Popover } from "./overlay";
 /**
  * Type to narrow a list, arrows to move, Enter to choose. Focus never leaves the text box.
  * Leave the box without choosing and it shows the chosen item again.
+ * With `free`, what is typed is the answer and the list only offers earlier ones: nothing is picked until you ask for it.
  */
 export function Combobox<T>({
   id,
@@ -24,6 +25,8 @@ export function Combobox<T>({
   autoFocus,
   noOptions = "Nothing found",
   ariaLabel,
+  free,
+  describedBy,
 }: {
   id?: string;
   options: T[];
@@ -42,6 +45,8 @@ export function Combobox<T>({
   autoFocus?: boolean;
   noOptions?: string;
   ariaLabel?: string;
+  free?: boolean;
+  describedBy?: string;
 }) {
   const auto = useId();
   const inputId = id ?? auto;
@@ -50,7 +55,8 @@ export function Combobox<T>({
   const [own, setOwn] = useState(value ? getLabel(value) : "");
   const [typing, setTyping] = useState(false);
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
+  const start = free ? -1 : 0;
+  const [active, setActive] = useState(start);
   const chosen = value ? getLabel(value) : "";
   const text = inputValue ?? (typing ? own : chosen);
   const setText = (v: string) => (onInputChange ? onInputChange(v) : setOwn(v));
@@ -62,19 +68,20 @@ export function Combobox<T>({
   const pick = (o: T) => {
     onChange(o);
     setTyping(false);
-    setText(getLabel(o));
+    if (!free) setText(getLabel(o));
     setOpen(false);
   };
+  const listed = open && (!free || shown.length > 0);
   // opens on the chosen item, so Enter keeps it instead of taking the first one
   const show = () => {
     if (open) return;
     const i = value && !typing ? shown.findIndex((o) => getKey(o) === getKey(value)) : -1;
-    setActive(i > 0 ? i : 0);
+    setActive(i > 0 ? i : start);
     setOpen(true);
   };
   const leave = () => {
     setOpen(false);
-    if (!typing) return;
+    if (!typing || free) return;
     setTyping(false);
     if (!text.trim()) {
       onChange(null);
@@ -89,15 +96,17 @@ export function Combobox<T>({
         id={inputId}
         className="input"
         role="combobox"
-        aria-expanded={open}
-        aria-controls={listId}
+        aria-expanded={listed}
+        aria-controls={listed ? listId : undefined}
         aria-autocomplete="list"
         aria-activedescendant={open && shown[at] ? `${listId}-${at}` : undefined}
         aria-invalid={invalid || undefined}
         aria-label={ariaLabel}
+        aria-describedby={describedBy}
         autoComplete="off"
         autoFocus={autoFocus}
         data-autofocus={autoFocus || undefined}
+        data-list={!free || undefined}
         placeholder={placeholder}
         value={text}
         onFocus={show}
@@ -106,7 +115,7 @@ export function Combobox<T>({
         onChange={(e) => {
           setTyping(true);
           setText(e.target.value);
-          setActive(0);
+          setActive(start);
           setOpen(true);
         }}
         onKeyDown={(e) => {
@@ -114,15 +123,15 @@ export function Combobox<T>({
             e.preventDefault();
             if (!open) return show();
             const n = shown.length;
-            if (n) setActive((at + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+            if (n) setActive(at < 0 ? (e.key === "ArrowDown" ? 0 : n - 1) : (at + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
           } else if (e.key === "Enter" && open && shown[at]) {
             e.preventDefault();
             pick(shown[at]);
           }
         }}
       />
-      <Popover anchor={input} open={open} onClose={() => setOpen(false)} matchWidth keepFocus>
-        <div id={listId} role="listbox" className="combo-list" aria-label={ariaLabel}>
+      <Popover anchor={input} open={listed} onClose={() => setOpen(false)} matchWidth keepFocus>
+        <div id={listId} role="listbox" className="combo-list" aria-label={ariaLabel ?? "Choices"}>
           {shown.map((o, i) => {
             const g = groupBy?.(o);
             const newGroup = g && g !== (i ? groupBy!(shown[i - 1]) : undefined);
@@ -146,7 +155,7 @@ export function Combobox<T>({
               </Fragment>
             );
           })}
-          {!shown.length && <div className="combo-empty">{noOptions}</div>}
+          {!shown.length && <div role="option" aria-selected={false} aria-disabled className="combo-empty">{noOptions}</div>}
         </div>
       </Popover>
     </>

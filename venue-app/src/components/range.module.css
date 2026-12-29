@@ -1,6 +1,9 @@
-/* The period picker: arrows either side of the button, and a list of periods below it */
-.picker { margin-left: -8px; }
-@media (min-width: 900px) { .picker { margin-left: 0; } }
+/* The period picker: arrows either side of the button, and a list of periods below it.
+   Where it begins a line, the arrow's own padding hangs over the edge, so the arrow lines up with the page. */
+.arrows.first { margin-left: -5px; }
+@media (max-width: 899px), (pointer: coarse) { .arrows { margin-left: -11px; } .arrows.first { margin-left: -11px; } }
+
+@media print { .arrows, .arrows.first { margin-left: 0; } }
 
 .pop { width: 264px; }
 .list { padding: 6px; max-height: 380px; overflow-y: auto; }

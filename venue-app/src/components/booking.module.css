@@ -1,0 +1,70 @@
+/* The mark of this app: one day of one hall, morning on the left and evening on the right.
+   Filled is booked, dashed is on hold, empty is free. */
+.halves { display: inline-flex; gap: 2px; flex-shrink: 0; vertical-align: -1px; }
+.halves > i { width: 8px; height: 12px; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--line-2); }
+.halves > i[data-s="booked"] { background: var(--booked-ink); box-shadow: none; }
+.halves > i[data-s="off"] { background: var(--line-2); box-shadow: none; }
+.halves > i[data-s="held"] { box-shadow: none; border: 1.5px dashed var(--held-line); }
+.time { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+/* on the narrowest phones the three choices need the room for their words */
+@media (max-width: 359px) { :global(.segmented) .halves { display: none; } }
+
+/* a booking's second line in a list. With a finger it may take two lines; the narrowest phones keep the words and leave out the mark */
+.when { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.when > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 599px), (pointer: coarse) {
+  .when { align-items: baseline; }
+  .when > :last-child { white-space: normal; }
+}
+@media (max-width: 379px) { .whenMark { display: none; } }
+/* what the event is for is left out of a narrow list and a narrow card */
+@media (max-width: 599px) { .type { display: none; } }
+@container (max-width: 440px) { .type { display: none; } }
+
+/* ---------- which hall ---------- */
+.halls { display: flex; flex-direction: column; border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; }
+.halls[data-bad] { border-color: var(--neg); }
+.hall {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 0 12px; width: 100%; min-height: 48px; padding: 8px 12px;
+  border: 0; background: var(--surface); color: inherit; text-align: left; transition: background-color 120ms var(--ease);
+}
+.hall + .hall { border-top: 1px solid var(--hair); }
+@media (hover: hover) { .hall:hover:not(:disabled) { background: var(--hover); } }
+.hall:focus-visible { outline-offset: -2px; border-radius: var(--radius); }
+.hall[aria-checked="true"] { background: var(--selected); }
+.hall:disabled { cursor: default; }
+.hall:disabled .hallName { color: var(--text-2); font-weight: 400; }
+/* the round mark of a choice */
+.pick { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--line-2); background: var(--surface); }
+.hall[aria-checked="true"] .pick { border: 5px solid var(--accent); }
+.hall:disabled .pick { visibility: hidden; }
+.hallName { display: block; font-size: 14px; font-weight: 500; }
+.hallSub { display: block; font-size: 12px; line-height: 1.4; color: var(--text-3); }
+.over { color: var(--accent-ink); }
+.hallRight { font-size: 13px; text-align: right; }
+
+/* ---------- one day, hall by hall ---------- */
+.day { container-type: inline-size; display: flex; flex-direction: column; gap: 16px; }
+.dayHall { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); overflow: hidden; }
+.dayHead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 10px 16px 8px; }
+.dayHead h3 { font-size: 14px; font-weight: 500; }
+.slot { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; align-items: center; gap: 0 12px; width: 100%; min-height: 48px; padding: 6px 16px; border-top: 1px solid var(--hair); color: inherit; }
+@media (hover: hover) { a.slot:hover { background: var(--hover); } }
+a.slot:focus-visible { outline-offset: -2px; border-radius: 0; }
+.slotTime { font-size: 13px; color: var(--text-2); }
+.slotEnd { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+/* nothing is cut here: a hold says until when */
+.slot :global(.two-top), .slot :global(.two-bottom) { display: block; white-space: normal; }
+.slot[data-free] { padding-right: 8px; }
+.kitchen { grid-column: 2 / -1; display: grid; gap: 4px; padding-block: 4px 6px; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.kitchen > :first-child { color: var(--text); font-weight: 500; }
+.noteRow { display: flex; align-items: flex-end; gap: 8px; }
+.noteRow > :first-child { flex: 1; }
+@container (max-width: 400px) {
+  .slot { padding-inline: 12px; gap: 0 8px; }
+  /* what is left to pay goes under the name, where it does not squeeze it */
+  .slotEnd { display: contents; }
+  .slotEnd > span { grid-area: 2 / 2; }
+  .slotEnd > svg { grid-area: 1 / 3 / span 2; }
+  .dayHead { padding-inline: 12px; }
+}

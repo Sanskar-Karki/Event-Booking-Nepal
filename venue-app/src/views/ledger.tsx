@@ -1,21 +1,23 @@
 "use client";
 
-import { Fragment, useState } from "react";
-import { BookOpen, Download, PartyPopper, ReceiptText } from "lucide-react";
-import { Day, EmptyState, Failed, Loading, Money, Note, PageTitle, Section, Tag, Two } from "@/components/kit";
+import { useState } from "react";
+import { BookOpen, ChartNoAxesColumn, Download, HandCoins, Stamp, Truck, WalletCards, type LucideIcon } from "lucide-react";
+import { moneyIcon } from "@/components/fields";
+import { Day, EmptyState, Failed, Loading, Money, Note, PageTitle, paisa, Row, Section, Tag, Two, Views } from "@/components/kit";
+import { MonthsChart } from "@/components/months-chart";
 import { RangePicker, useRange, type Range } from "@/components/range";
 import { usePanel } from "@/components/record/panel";
-import { useSession } from "@/components/session";
-import { DataTable, More } from "@/components/table";
+import { useAccounts, useSession, useVenue } from "@/components/session";
+import { More } from "@/components/table";
 import { toast } from "@/components/Toaster";
 import { api, useGet } from "@/lib/api";
 import { downloadCsv, type Cell } from "@/lib/csv";
+import { rs } from "@/lib/format";
+import { useParam } from "@/lib/param";
 import type { AccountsOverview, EventProfit, Journal, Vat } from "@/lib/types";
-import { addDays, daysBetween, daysText, formatBS } from "@/shared/dates";
-import { rs } from "@/shared/money";
 import { Button } from "@/ui/button";
-import { usePaged, useParam } from "./events";
-import { Seg, Stat } from "./money";
+import { usePaged } from "./events";
+import { eventProfitCsv, EventProfitNote, EventProfitTable, purchaseRows, salesRows, VatBooks } from "./registers";
 import css from "./ledger.module.css";
 
 // Accounts, as in the Mandap demo: four tabs over one ledger. Everything is added up from posted entries.
@@ -39,55 +41,100 @@ export function BooksView() {
             {can("books.reverse") && <Button onClick={() => panel.record("count")}>Count cash</Button>}
             {can("books.post") && <Button onClick={() => panel.record("transfer")}>Move money</Button>}
           </>
-        ) : now === "ledger" ? can("books.reverse") && <Button onClick={() => panel.record("journal")}>Journal entry</Button>
-          : now === "vat" && can("books.post") && <Button onClick={() => panel.record("tax")}>Pay the tax office</Button>
+        ) : now === "ledger" && can("books.reverse") && <Button onClick={() => panel.record("journal")}>Add journal entry</Button>
       } />
-      <Seg label="Accounts" value={now} onChange={setTab} options={TABS} />
+      <div className="mb-16"><Views label="Accounts" value={now} onChange={setTab} options={TABS} /></div>
       {now === "overview" ? <Overview /> : now === "ledger" ? <LedgerTab /> : now === "profit" ? <ProfitTab /> : <VatTab />}
     </>
   );
 }
-const failed = (q: { error: Error | null; refetch: () => unknown }) => (q.error ? <Failed error={q.error} retry={() => void q.refetch()} /> : <Loading rows={8} />);
+const wait = (q: { error: Error | null; refetch: () => unknown }) => (q.error ? <Failed error={q.error} retry={() => void q.refetch()} /> : <Loading rows={8} />);
 
 // ---------- overview ----------
 
 function Overview() {
   const q = useGet<AccountsOverview>("/books/overview");
+  const { today } = useSession();
+  const accounts = useAccounts();
   const d = q.data;
-  if (!d) return failed(q);
-  const cols = [...(d.before ? [d.before] : []), d.month];
-  const cells = (now: number, before: number, show: (v: number) => React.ReactNode) => (
-    <>{d.before && <td className="is-right">{show(before)}</td>}<td className="is-right">{show(now)}</td></>
-  );
-  const lines = (category: "Income" | "Expense") => d.pl.groups.filter((g) => g.category === category).flatMap((g) => g.accounts);
+  if (!d) return wait(q);
+  const held = accounts.find((a) => a.system_key === "advances");
+  const owed: { icon: LucideIcon; href: string; top: string; why: string; value: number; late?: boolean }[] = [
+    { icon: WalletCards, href: "/money", top: "Customers owe", why: "After their event", value: d.due, late: d.due > 0 },
+    { icon: Truck, href: "/bills", top: "Suppliers to pay", why: "Bills not fully paid", value: d.payable },
+    { icon: Stamp, href: "/books?tab=vat", top: "Tax office", why: d.tax < 0 ? "VAT to claim back" : "VAT and TDS to pay", value: Math.abs(d.tax) },
+    { icon: HandCoins, href: held ? `/reports/ledger?account=${held.id}` : "/money", top: "Advances held", why: "For events to come", value: d.advances },
+  ];
+  // a chart of one month compares nothing
+  const compare = d.months.length > 1 && d.months.some((m) => m.income || m.expense);
   return (
-    <>
-      <div className={css.stats}>
-        <Stat label="Advances held" value={d.advances} note="Owed to coming events" />
-        <Stat label="Customer dues" value={d.due} late={d.due > 0} note="Finished events, unpaid" />
-        {d.money.map((m) => <Stat key={m.id} label={m.name} value={m.balance} />)}
+    <div className={css.overview}>
+      {compare && <MonthsChart months={d.months} today={today} />}
+      <div className={`col gap-16 ${css.rail}`}>
+        <Section title="Where the money is">
+          {d.money.map((m) => {
+            const Icon = moneyIcon(m);
+            return (
+              <Row key={m.id} href={`/reports/ledger?account=${m.id}`} className={css.box}>
+                <Icon size={18} strokeWidth={1.75} className="faint" />
+                <span className="grow truncate" title={m.name}>{m.name}</span>
+                <Money value={m.balance} />
+              </Row>
+            );
+          })}
+          <div className={`flex items-center justify-between strong ${css.together}`}><span>Together</span><Money value={d.money.reduce((a, m) => a + m.balance, 0)} /></div>
+        </Section>
+        <Section title="Owed and held">
+          {owed.map((o) => (
+            <Row key={o.top} href={o.href}>
+              <o.icon size={18} strokeWidth={1.75} className="faint" />
+              <Two top={o.top} bottom={o.why} />
+              <Money value={o.value} late={o.late} />
+            </Row>
+          ))}
+        </Section>
       </div>
-      <Section title="Profit and loss by month">
-        <div className={css.scroll}>
-          <table className="table">
-            <thead><tr><th />{cols.map((m) => <th key={m.id} className="is-right">{m.label} <Tag label={{ open: "Open", review: "In review", closed: "Closed" }[m.status] ?? m.status} /></th>)}</tr></thead>
-            <tbody>
-              {lines("Income").map((a) => <tr key={a.id}><td>{a.name}</td>{cells(a.amount, a.previous, (v) => <Money value={v} />)}</tr>)}
-              {lines("Expense").map((a) => <tr key={a.id}><td>{a.name}</td>{cells(-a.amount, -a.previous, (v) => (v ? <Money value={v} /> : <span className="ghost">–</span>))}</tr>)}
-              <tr className="is-total"><td>Profit</td>{cells(d.pl.net, d.pl.previous.net, (v) => <Money value={v} strong />)}</tr>
-              <tr><td>VAT collected on sales</td>{cells(d.month.vat, d.before?.vat ?? 0, (v) => <Money value={v} />)}</tr>
-            </tbody>
-          </table>
-        </div>
+      <TwoMonths d={d} />
+    </div>
+  );
+}
+
+const STATUS: Record<string, string> = { open: "Open", review: "In review", closed: "Closed" };
+/** This month beside the whole of the one before, by kind. The report behind it lists every account. */
+function TwoMonths({ d }: { d: AccountsOverview }) {
+  const { today } = useSession();
+  const { venue } = useVenue();
+  const { pl, month, before } = d;
+  const vat = !!venue?.vat_registered || !!month.vat || !!before?.vat;
+  const side = (g: { category: string }) => (g.category === "Income" ? 1 : -1);
+  const rows = pl.groups.filter((g) => g.amount || g.previous).map((g) => ({ key: g.key, label: g.label, now: side(g) * g.amount, then: side(g) * g.previous }));
+  const room = paisa(pl.net, pl.previous.net, month.vat, before?.vat ?? 0, ...rows.flatMap((r) => [r.now, r.then]));
+  const pair = (now: number, then: number, strong?: boolean) => (
+    <>{before && <td className="is-right"><Money plain value={then} room={room} strong={strong} /></td>}<td className="is-right"><Money plain value={now} room={room} strong={strong} /></td></>
+  );
+  const head = (m: { label: string; status: string; end_date: string }) => (
+    <th scope="col" className="is-right"><span className={css.month}>{m.label}<Tag label={m.end_date >= today && m.status === "open" ? "So far" : (STATUS[m.status] ?? m.status)} /></span></th>
+  );
+  return (
+    <div className="col gap-16">
+      <Section title="Profit and loss" footer={{ href: `/reports/profit-loss?from=${month.start_date}&to=${month.end_date}`, label: "Every account, and other months" }}>
+        {rows.length ? <table className={`table ${css.two}`}>
+          <thead><tr><th scope="col"><span className="sr-only">Kind</span></th>{before && head(before)}{head(month)}</tr></thead>
+          <tbody>
+            {rows.map((r) => <tr key={r.key}><td>{r.label}</td>{pair(r.now, r.then)}</tr>)}
+            <tr className="is-total"><td>{pl.net < 0 ? "Loss" : "Profit"}</td>{pair(pl.net, pl.previous.net, true)}</tr>
+            {vat && <tr className={`muted ${css.aside}`}><td>VAT collected on sales, not income</td>{pair(month.vat, before?.vat ?? 0)}</tr>}
+          </tbody>
+        </table> : <EmptyState icon={ChartNoAxesColumn} title="Nothing earned or spent yet" hint="Income shows here when an event is completed, costs when you enter a bill or an expense" />}
       </Section>
-      <Note className={css.after}>Income and VAT are recorded when the event is completed. Ask your accountant whether VAT is due earlier, when the advance is received.</Note>
-    </>
+      <Note>{vat ? "Income and VAT are recorded when the event is completed. Ask your accountant whether VAT is due earlier, when the advance is received." : "Income is recorded when the event is completed, not when an advance is paid"}</Note>
+    </div>
   );
 }
 
 // ---------- ledger ----------
 
-const journalPath = (r: Range, cursor?: string) => `/books/journal?from=${r.from}&to=${r.to}${cursor ? `&cursor=${cursor}` : ""}`;
+const journalPath = (r: Range | null, cursor?: string) => `/books/journal?from=${r?.from}&to=${r?.to}${cursor ? `&cursor=${cursor}` : ""}`;
 /** Every page of the period, for a download */
 async function wholeJournal(r: Range) {
   const rows: Journal["rows"] = [];
@@ -111,48 +158,63 @@ function useDownload() {
 function LedgerTab() {
   const r = useRange();
   const R = r.range;
-  const { today } = useSession();
-  const panel = usePanel();
   const { busy, run } = useDownload();
-  const list = usePaged<Journal>((cursor) => (R ? journalPath(R, cursor) : `/books/journal?from=${today}&to=${today}`));
+  const list = usePaged<Journal>((cursor) => journalPath(R, cursor), !!R);
   const totals = list.data?.pages[0].totals;
   const rows = list.data?.pages.flatMap((p) => p.rows) ?? [];
-  if (!R || !list.data || !totals) return failed(list);
+  if (!R || !list.data || !totals) return wait(list);
+  const even = totals.debit === totals.credit;
   return (
     <>
       <div className={css.tools}>
-        <RangePicker {...r} />
-        <span className="caption num">{totals.entries} {totals.entries === 1 ? "entry" : "entries"} · debits {rs(totals.debit)} {totals.debit === totals.credit ? "=" : "≠"} credits {rs(totals.credit)}</span>
-        <Button disabled={busy} icon={<Download size={15} />} onClick={() => run(async () => downloadCsv(`Ledger ${R.label}`, ["No.", "Date", "What happened", "Account", "Debit", "Credit"], (await wholeJournal(R)).flatMap((e) => e.lines.map((l): Cell[] => [e.number, e.entry_date, e.narration, l.account, l.debit, l.credit]))))}>Excel</Button>
+        <RangePicker {...r} first />
+        <span className={`text-xs muted ${css.count}`}>{totals.entries.toLocaleString("en-IN")} {totals.entries === 1 ? "entry" : "entries"} · <span className="nowrap">debits {rs(totals.debit)}</span> {even ? "=" : "≠"} <span className="nowrap">credits {rs(totals.credit)}</span></span>
+        <Button disabled={busy || !rows.length} icon={<Download size={15} />} aria-label="Download for Excel" onClick={() => run(async () => downloadCsv(`Ledger ${R.label}`, ["No.", "Date", "What happened", "Account", "Debit", "Credit"], (await wholeJournal(R)).flatMap((e) => e.lines.map((l): Cell[] => [e.number, e.entry_date, e.narration, l.account, l.debit, l.credit]))))}>Excel</Button>
       </div>
-      <Note className={css.before}>Nothing is ever deleted or edited. A mistake is fixed with a reversal, and both entries stay.</Note>
-      {rows.length ? (
-        <div className={`card card-clip${list.isPlaceholderData ? " table-dim" : ""}`}>
-          <div className={css.scroll}>
-            <table className={`table ${css.journal}`}>
-              <thead><tr><th>No.</th><th>Date</th><th>What happened</th><th>Account</th><th className="is-right">Debit</th><th className="is-right">Credit</th></tr></thead>
-              <tbody>
-                {rows.map((e) => (
-                  <Fragment key={e.id}>
-                    {e.lines.map((l, i) => (
-                      <tr key={l.line_no} className={[i === 0 && css.first, i === e.lines.length - 1 && css.last].filter(Boolean).join(" ") || undefined}>
-                        <td className={css.no}>{i === 0 && e.number}</td>
-                        <td>{i === 0 && <Day date={e.entry_date} />}</td>
-                        <td className={css.what}>{i === 0 && <><button type="button" onClick={() => panel.entry(e.id)}>{e.narration}</button> {e.reversal_of && <Tag label="Reversal" />}</>}</td>
-                        <td>{l.account}</td>
-                        <td className="is-right">{l.debit > 0 && <Money value={l.debit} />}</td>
-                        <td className="is-right">{l.credit > 0 && <Money value={l.credit} />}</td>
-                      </tr>
-                    ))}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : <div className="card"><EmptyState flat icon={BookOpen} title="No entries in this period" /></div>}
+      {rows.length ? <Entries rows={rows} dim={list.isPlaceholderData} /> : <div className="card"><EmptyState flat icon={BookOpen} title="No entries in this period" /></div>}
       <More show={!!list.hasNextPage} loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()} />
+      <Note className="mt-16">Nothing is ever deleted or edited. A mistake is fixed with a reversal, and both entries stay.</Note>
     </>
+  );
+}
+
+/** Every entry with its debit and credit lines: a wide table where it fits, a slip for each entry on a phone */
+function Entries({ rows, dim }: { rows: Journal["rows"]; dim: boolean }) {
+  const panel = usePanel();
+  const room = paisa(...rows.flatMap((e) => e.lines.flatMap((l) => [l.debit, l.credit])));
+  // the whole entry can be pressed; its story is the real button
+  const press = (id: number) => (e: React.MouseEvent) => {
+    if (!(e.target as HTMLElement).closest("button") && !window.getSelection()?.toString()) panel.entry(id);
+  };
+  const story = (e: Journal["rows"][number]) => <><button type="button" className={css.story} onClick={() => panel.entry(e.id)}>{e.narration}</button>{e.reversal_of && <Tag label="Reversal" />}</>;
+  return (
+    <div className={`card card-clip table-box${dim ? " table-dim" : ""}`}>
+      <table className={`table as-table ${css.journal}`}>
+        <thead><tr><th scope="col">No.</th><th scope="col">Date</th><th scope="col">What happened</th><th scope="col">Account</th><th scope="col" className="is-right">Debit</th><th scope="col" className="is-right">Credit</th></tr></thead>
+        {rows.map((e) => (
+          <tbody key={e.id} onClick={press(e.id)}>
+            {e.lines.map((l, i) => (
+              <tr key={l.line_no}>
+                {i === 0 && <><td rowSpan={e.lines.length} className={css.no}>{e.number}</td><td rowSpan={e.lines.length}><Day date={e.entry_date} /></td><td rowSpan={e.lines.length} className={css.what}>{story(e)}</td></>}
+                <td className={l.credit ? css.credit : undefined}>{l.account}</td>
+                <td className="is-right">{l.debit > 0 && <Money value={l.debit} room={room} />}</td>
+                <td className="is-right">{l.credit > 0 && <Money value={l.credit} room={room} />}</td>
+              </tr>
+            ))}
+          </tbody>
+        ))}
+      </table>
+      <div className={`as-list ${css.slips}`}>
+        <div className={`${css.line} ${css.lineHead}`}><span>Account</span><span>Debit</span><span>Credit</span></div>
+        {rows.map((e) => (
+          <div key={e.id} className={css.entry} onClick={press(e.id)}>
+            <div className="text-sm strong">{story(e)}</div>
+            <div className="caption">{e.number} · <Day date={e.entry_date} /></div>
+            {e.lines.map((l) => <div key={l.line_no} className={css.line}><span className={l.credit ? css.credit : undefined}>{l.account}</span><span>{l.debit > 0 && <Money plain value={l.debit} />}</span><span>{l.credit > 0 && <Money plain value={l.credit} />}</span></div>)}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -163,84 +225,44 @@ function ProfitTab() {
   const R = r.range;
   const q = useGet<EventProfit>(R && `/reports/event-profit?from=${R.from}&to=${R.to}`);
   const d = q.data;
-  type E = EventProfit["rows"][number];
-  if (!d || !R) return failed(q);
-  const margin = (e: { income: number; profit: number }) => (e.income > 0 ? `${Math.round((e.profit / e.income) * 100)}%` : "–");
-  const cost = (v: number) => (v ? <Money value={-v} /> : <span className="ghost">–</span>);
+  if (!d || !R) return wait(q);
   return (
     <>
-      <div className={css.tools}><RangePicker {...r} /></div>
-      {d.rows.length ? (
-        <DataTable<E> rows={d.rows} id={(e) => e.id} href={(e) => `/events/${e.id}`} dim={q.isPlaceholderData}
-          cols={[
-            { label: "Event", cell: (e) => <Two top={`${e.customer_name} · ${e.event_type}`} bottom={[e.hall, e.guests ? `${e.guests} guests` : ""].filter(Boolean).join(" · ")} /> },
-            { label: "Date", cell: (e) => <Day date={e.event_date} /> },
-            { label: "Income (before VAT)", right: true, cell: (e) => <Money value={e.income} /> },
-            { label: "Food and supplies", right: true, cell: (e) => cost(e.food) },
-            { label: "Other costs", right: true, cell: (e) => cost(e.costs - e.food) },
-            { label: "Profit", right: true, cell: (e) => <Money value={e.profit} strong /> },
-            { label: "Margin", right: true, wide: true, cell: (e) => <span className="num">{margin(e)}</span> },
-          ]}
-          foot={<tr className="is-total"><td>Total</td><td /><td className="is-right"><Money value={d.income} /></td><td className="is-right">{cost(d.food)}</td><td className="is-right">{cost(d.costs - d.food)}</td><td className="is-right"><Money value={d.profit} /></td><td className="is-right is-wide">{margin(d)}</td></tr>}
-          phone={(e) => <><Two top={e.customer_name} bottom={<>{e.event_type} · <Day date={e.event_date} /></>} /><div className="right text-sm"><Money value={e.profit} /><div className="caption">{margin(e)}</div></div></>}
-        />
-      ) : <div className="card"><EmptyState flat icon={PartyPopper} title="No completed events in this period" /></div>}
-      <Note className={css.after}>Costs come from bills and expenses entered “For an event”. {d.withCosts} of {d.rows.length} events have costs entered; the rest show all their income as profit.</Note>
+      <div className={css.tools}>
+        <RangePicker {...r} first />
+        <Button disabled={!d.rows.length} icon={<Download size={15} />} aria-label="Download for Excel" onClick={() => eventProfitCsv(d, R)}>Excel</Button>
+      </div>
+      <EventProfitTable d={d} dim={q.isPlaceholderData} />
+      <div className="mt-16"><EventProfitNote d={d} /></div>
     </>
   );
 }
 
 // ---------- VAT and exports ----------
 
-const sign = (kind: string) => (kind === "invoice" ? 1 : -1);
-
 function VatTab() {
   const r = useRange();
   const R = r.range;
-  const { today } = useSession();
-  const panel = usePanel();
   const { busy, run } = useDownload();
   const q = useGet<Vat>(R && `/reports/vat?from=${R.from}&to=${R.to}`);
   const d = q.data;
-  if (!d || !R) return failed(q);
-  // the return for a BS month is due by the 25th of the next one
-  const due = r.months.some((m) => m.start_date === R.from && m.end_date === R.to) ? addDays(R.to, 25) : null;
-  const left = due ? daysBetween(today, due) : -1;
-  const sales = () => downloadCsv(`VAT sales register ${R.label}`, ["Date", "Customer", "PAN", "VAT bill no.", "Our number", "Taxable", "VAT"], d.sales.map((s): Cell[] => [s.doc_date, s.buyer_name, s.buyer_pan, s.bill_book_no, s.number, sign(s.kind) * s.taxable, sign(s.kind) * s.vat]));
-  const purchases = () => downloadCsv(`VAT purchase register ${R.label}`, ["Date", "Supplier", "PAN", "Bill no.", "Our number", "Before VAT", "VAT"], d.purchases.map((p): Cell[] => [p.entry_date, p.payee, p.pan, p.reference, p.number, p.value, p.vat]));
+  if (!d || !R) return wait(q);
   const all = () => run(async () => {
     const journal = await wholeJournal(R);
-    downloadCsv(`For the accountant ${R.label}`, ["Book", "Date", "Number", "VAT bill no.", "Name or details", "PAN", "Account", "Before VAT", "VAT", "Debit", "Credit"], [
-      ...d.sales.map((s): Cell[] => ["Sales", s.doc_date, s.number, s.bill_book_no, s.buyer_name, s.buyer_pan, "", sign(s.kind) * s.taxable, sign(s.kind) * s.vat, null, null]),
-      ...d.purchases.map((p): Cell[] => ["Purchases", p.entry_date, p.number, p.reference, p.payee, p.pan, "", p.value, p.vat, null, null]),
+    const book = (name: string, rows: Cell[][]) => rows.map(([date, who, pan, bill, ours, net, vat]): Cell[] => [name, date, ours, bill, who, pan, "", net, vat, null, null]);
+    downloadCsv(`For the accountant ${R.label}`, ["Book", "Date", "Our number", "VAT bill no.", "Name or details", "PAN", "Account", "Before VAT", "VAT", "Debit", "Credit"], [
+      ...book("Sales", salesRows(d)),
+      ...book("Purchases", purchaseRows(d)),
       ...journal.flatMap((e) => e.lines.map((l): Cell[] => ["Ledger", e.entry_date, e.number, "", e.narration, "", l.account, null, null, l.debit, l.credit])),
     ]);
   });
   return (
     <>
       <div className={css.tools}>
-        <RangePicker {...r} />
-        <div className="flex wrap gap-8">
-          <Button size="sm" icon={<Download size={14} />} onClick={sales}>Sales register</Button>
-          <Button size="sm" icon={<Download size={14} />} onClick={purchases}>Purchase register</Button>
-          <Button size="sm" icon={<Download size={14} />} onClick={all} disabled={busy}>All, for the accountant</Button>
-        </div>
+        <RangePicker {...r} first />
+        <Button icon={<Download size={15} />} onClick={all} disabled={busy}>Everything for the accountant</Button>
       </div>
-      <Section title={`VAT sales register · ${R.label}`} action={due && <span className="caption">Return due by {formatBS(due)}{left >= 0 && ` · in ${daysText(left)}`}</span>}>
-        <DataTable card={false} rows={d.sales} id={(s) => s.id} open={(s) => panel.entry(s.entry_id)} dim={q.isPlaceholderData}
-          cols={[
-            { label: "Date", cell: (s) => <Day date={s.doc_date} /> },
-            { label: "Customer", cell: (s) => <Two top={s.buyer_name} bottom={s.kind === "invoice" ? undefined : "Credit note"} /> },
-            { label: "VAT bill no. (your bill book)", cell: (s) => s.bill_book_no || <span className="ghost">Not given</span> },
-            { label: "Taxable", right: true, cell: (s) => <Money value={sign(s.kind) * s.taxable} /> },
-            { label: "VAT", right: true, cell: (s) => <Money value={sign(s.kind) * s.vat} /> },
-          ]}
-          foot={d.sales.length ? <tr className="is-total"><td>Total</td><td /><td /><td className="is-right"><Money value={d.taxableSales} /></td><td className="is-right"><Money value={d.output} /></td></tr> : undefined}
-          phone={(s) => <><Two top={s.buyer_name} bottom={<>{s.bill_book_no || "No VAT bill no."} · <Day date={s.doc_date} /></>} /><Money value={sign(s.kind) * s.vat} className="text-sm" /></>}
-        />
-        {!d.sales.length && <EmptyState icon={ReceiptText} title="No finished events in this period" />}
-      </Section>
-      <Note className={css.after}>VAT on sales {rs(d.output)}, less VAT on purchases {rs(d.input)}: {d.net >= 0 ? `${rs(d.net)} to pay` : `${rs(-d.net)} carried forward`}. VAT bills come from your approved bill book; each receipt keeps that number.</Note>
+      <VatBooks d={d} range={R} months={r.months} dim={q.isPlaceholderData} />
     </>
   );
 }
